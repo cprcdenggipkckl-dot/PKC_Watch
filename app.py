@@ -747,6 +747,13 @@ def get_compiled_child_module(filepath: str, mtime: float):
                     1,
                 )
     elif os.path.basename(filepath) == SURVELAN_FILE_PATH:
+        # 0. Asingkan nama fail arkib supaya data_sejarah.xlsx hanya dibaca oleh DengueWatch
+        src = src.replace(
+            '        "data_sejarah.csv",\n        "data_sejarah.xlsx",\n        "data_sejarah.xls",\n        "historical_data.csv",\n        "historical_data.xlsx",',
+            '        "survelan_sejarah.csv",\n        "survelan_sejarah.xlsx",\n        "survelan_sejarah.xls",',
+            1,
+        )
+
         # 1. Elakkan data_sejarah.csv milik DengueWatch (0 baris Diagnosis) dianggap sebagai ENOTIS aktif
         old_repo_branch = (
             '                if parsed["kind"] == "enotis":\n'
