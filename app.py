@@ -239,15 +239,10 @@ def df_to_excel_safe_csv(df_in: pd.DataFrame) -> bytes:
     return df_exp.to_csv(index=False).encode("utf-8-sig")
 
 
-def find_repo_dengue_history_file():
-    """Mencari fail data_sejarah di dalam folder kerja atau folder skrip."""
-    candidate_names = [
-        "data_sejarah.csv",
-        "data_sejarah.xlsx",
-        "data_sejarah.xls",
-        "historical_data.csv",
-        "historical_data.xlsx",
-    ]
+def find_repo_dengue_history_files() -> list:
+    """Mengimbas semua fail arkib sejarah Denggi (cth: data_sejarah.xlsx + data_sejarah_2026.csv) dalam folder repositori."""
+    found_names = []
+    seen_real = set()
     base_dirs = [os.getcwd()]
     try:
         s_dir = os.path.dirname(os.path.abspath(__file__))
@@ -257,20 +252,23 @@ def find_repo_dengue_history_file():
         pass
 
     for d_path in base_dirs:
-        for fn in candidate_names:
-            fp = os.path.join(d_path, fn)
-            if os.path.isfile(fp):
-                return fp, fn
         try:
-            for actual_fn in sorted(os.listdir(d_path)):
-                low = actual_fn.lower()
-                if (low.startswith("data_sejarah") or low.startswith("historical_data")) and low.endswith((".csv", ".xlsx", ".xls")):
-                    fp = os.path.join(d_path, actual_fn)
-                    if os.path.isfile(fp):
-                        return fp, actual_fn
+            entries = sorted(os.listdir(d_path))
         except Exception:
-            pass
-    return None, None
+            continue
+        for actual_fn in entries:
+            if actual_fn.startswith("~$"):
+                continue
+            low = actual_fn.lower()
+            if low.startswith("survelan_sejarah"):
+                continue
+            if (low.startswith("data_sejarah") or low.startswith("historical_data")) and low.endswith((".csv", ".xlsx", ".xls")):
+                fp = os.path.join(d_path, actual_fn)
+                rp = os.path.realpath(fp)
+                if os.path.isfile(fp) and rp not in seen_real:
+                    seen_real.add(rp)
+                    found_names.append(actual_fn)
+    return found_names
 
 
 @st.cache_data(show_spinner=False)
@@ -829,7 +827,7 @@ def compute_hub_bilik_gerakan_summary(vault_items_tuple: tuple):
 
 
 # =========================================================
-# PATCH MASA-KOMPILASI DENGUEWATCH (ARKIB 5 TAHUN MULTI-SHEET & BEBAS CACHE BASI)
+# PATCH MASA-KOMPILASI 2027+ FUTURE-PROOF (DENGUEWATCH & SURVEILLANCEWATCH)
 # =========================================================
 DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_clean_edenggi_sheet(df):
     if df is None or df.empty:
@@ -883,7 +881,7 @@ DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_clean_edenggi_sheet(df):
 
 
 @st.cache_data(show_spinner=False)
-def read_raw_bytes(raw_bytes, file_name, _v="v3_pkd_hist_multisheet"):
+def read_raw_bytes(raw_bytes, file_name, _v="v4_pkd_2027_rollover"):
     """Membaca fail Excel (.xlsx, .xls — termasuk berbilang helaian tahun) dan CSV secara automatik."""
     fname_low = str(file_name).lower()
     df = None
@@ -1017,53 +1015,8 @@ def load_data(uploaded_file):
     return read_raw_bytes(uploaded_file.getvalue(), uploaded_file.name)
 
 
-@st.cache_data(show_spinner="Memuatkan pangkalan data sejarah 5 tahun...")
-def _load_hist_file_by_sig(fpath: str, mtime: float, fsize: int):
-    with open(fpath, "rb") as f:
-        raw_b = f.read()
-    return read_raw_bytes(raw_b, os.path.basename(fpath))
-
-
-def load_historical_data():
-    """Mengesan fail data_sejarah secara dinamik (tanpa cache basi) mengikut tandatangan fail terkini."""
-    candidate_names = [
-        "data_sejarah.csv",
-        "data_sejarah.xlsx",
-        "data_sejarah.xls",
-        "historical_data.csv",
-        "historical_data.xlsx",
-    ]
-    base_dirs = [os.getcwd()]
-    try:
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        if script_dir not in base_dirs:
-            base_dirs.append(script_dir)
-    except Exception:
-        pass
-
-    for d_path in base_dirs:
-        for fname in candidate_names:
-            full_p = os.path.join(d_path, fname)
-            if os.path.isfile(full_p):
-                st_info = os.stat(full_p)
-                return _load_hist_file_by_sig(full_p, st_info.st_mtime, st_info.st_size), fname
-
-        try:
-            for actual_fn in sorted(os.listdir(d_path)):
-                low_fn = actual_fn.lower()
-                if (low_fn.startswith("data_sejarah") or low_fn.startswith("historical_data")) and low_fn.endswith((".csv", ".xlsx", ".xls")):
-                    full_p = os.path.join(d_path, actual_fn)
-                    if os.path.isfile(full_p):
-                        st_info = os.stat(full_p)
-                        return _load_hist_file_by_sig(full_p, st_info.st_mtime, st_info.st_size), actual_fn
-        except Exception:
-            pass
-
-    return None, None
-
-
 def merge_datasets(df_hist, df_current):
-    """Menggabungkan data sejarah 5 tahun dengan data tahun semasa secara selamat tanpa menggugurkan baris NaN."""
+    """Menggabungkan data sejarah multi-tahun dengan data tahun semasa secara selamat tanpa menggugurkan baris NaN."""
     if df_hist is None and df_current is None:
         return None
     if df_hist is None:
@@ -1103,17 +1056,246 @@ def merge_datasets(df_hist, df_current):
     if dedup_cols:
         combined = combined.drop_duplicates(subset=dedup_cols, keep="last")
     return combined.reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def _load_hist_file_by_sig(fpath: str, mtime: float, fsize: int):
+    with open(fpath, "rb") as f:
+        raw_b = f.read()
+    return read_raw_bytes(raw_b, os.path.basename(fpath))
+
+
+@st.cache_data(show_spinner="Memuatkan & menyatukan pangkalan data sejarah multi-tahun...")
+def _load_merged_hist_archives(files_sig_tuple: tuple):
+    parsed_parts = []
+    for full_p, disp_nm, mt, sz in files_sig_tuple:
+        df_part = _load_hist_file_by_sig(full_p, mt, sz)
+        if df_part is not None and not df_part.empty:
+            anch = get_dataset_anchor_date(df_part, pd.Timestamp("1970-01-01"))
+            parsed_parts.append((anch, disp_nm, df_part))
+    if not parsed_parts:
+        return None, None
+    parsed_parts.sort(key=lambda x: x[0])
+    df_merged_hist = None
+    names = []
+    for _, disp_nm, df_part in parsed_parts:
+        df_merged_hist = merge_datasets(df_merged_hist, df_part)
+        names.append(disp_nm)
+    label_str = " + ".join(names) if len(names) <= 3 else f"{names[0]} + ... ({len(names)} fail arkib)"
+    return df_merged_hist, label_str
+
+
+def load_historical_data():
+    """Mengimbas & menyatukan semua fail arkib data_sejarah* / historical_data* (cth: data_sejarah.xlsx + data_sejarah_2026.csv)."""
+    found = []
+    seen_real = set()
+    base_dirs = [os.getcwd()]
+    try:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in base_dirs:
+            base_dirs.append(script_dir)
+    except Exception:
+        pass
+
+    for d_path in base_dirs:
+        try:
+            entries = sorted(os.listdir(d_path))
+        except Exception:
+            continue
+        for actual_fn in entries:
+            if actual_fn.startswith("~$"):
+                continue
+            low_fn = actual_fn.lower()
+            if low_fn.startswith("survelan_sejarah"):
+                continue
+            if (low_fn.startswith("data_sejarah") or low_fn.startswith("historical_data")) and low_fn.endswith((".csv", ".xlsx", ".xls")):
+                full_p = os.path.join(d_path, actual_fn)
+                real_p = os.path.realpath(full_p)
+                if os.path.isfile(full_p) and real_p not in seen_real:
+                    seen_real.add(real_p)
+                    st_info = os.stat(full_p)
+                    found.append((full_p, actual_fn, st_info.st_mtime, st_info.st_size))
+
+    if not found:
+        return None, None
+    return _load_merged_hist_archives(tuple(found))
 '''
 
 
+def _apply_surveillance_2027_rollover_patches(src: str) -> str:
+    """Menjadikan SurveillanceWatch bebas tahun statik (2025/2026) untuk peralihan lancar ke 2027 dan seterusnya."""
+    # 0. Asingkan nama fail arkib supaya data_sejarah*.xlsx hanya dibaca oleh DengueWatch
+    src = src.replace(
+        '        "data_sejarah.csv",\n        "data_sejarah.xlsx",\n        "data_sejarah.xls",\n        "historical_data.csv",\n        "historical_data.xlsx",',
+        '        "survelan_sejarah.csv",\n        "survelan_sejarah.xlsx",\n        "survelan_sejarah.xls",',
+        1,
+    )
+
+    # 1. Elakkan data_sejarah milik DengueWatch dianggap sebagai ENOTIS aktif
+    old_repo_branch = (
+        '                if parsed["kind"] == "enotis":\n'
+        '                    enotis_list.append(parsed["df"])\n'
+        '                else:\n'
+        '                    local_bundles.append(parsed["bundle"])\n'
+        '                loaded_names.append(fn)'
+    )
+    new_repo_branch = (
+        '                if parsed["kind"] == "enotis":\n'
+        '                    if parsed["df"] is not None and not parsed["df"].empty:\n'
+        '                        enotis_list.append(parsed["df"])\n'
+        '                        loaded_names.append(fn)\n'
+        '                else:\n'
+        '                    local_bundles.append(parsed["bundle"])\n'
+        '                    loaded_names.append(fn)'
+    )
+    if old_repo_branch in src:
+        src = src.replace(old_repo_branch, new_repo_branch, 1)
+
+    # 2. Kekalkan SurveillanceWatch dalam Mod Sedia (Standby) sehingga fail Survelan dimasukkan
+    src = src.replace(
+        "if uploaded_files or base_enotis or base_local:",
+        "if uploaded_files:",
+        1,
+    )
+
+    # 3. Suntik pembantu inferens tahun dinamik (_pkd_infer_wb_year) untuk baris tanpa tarikh & IC MyKad
+    helper_yr = (
+        'def _pkd_infer_wb_year(dt_ser, src_nm=""):\n'
+        '    try:\n'
+        '        if dt_ser is not None:\n'
+        '            v_yrs = pd.to_datetime(dt_ser, errors="coerce").dropna().dt.year\n'
+        '            v_yrs = v_yrs[(v_yrs >= 2018) & (v_yrs <= 2100)]\n'
+        '            if not v_yrs.empty:\n'
+        '                return int(v_yrs.mode().iloc[0])\n'
+        '    except Exception:\n'
+        '        pass\n'
+        '    m_y = re.search(r"(20\\d{2})", str(src_nm or ""))\n'
+        '    if m_y:\n'
+        '        return int(m_y.group(1))\n'
+        '    return int(get_today_malaysia().year)\n\n\n'
+    )
+    if "def detect_and_parse_sentinel_bytes(" in src and "def _pkd_infer_wb_year(" not in src:
+        src = src.replace(
+            "@st.cache_data(show_spinner=False)\ndef detect_and_parse_sentinel_bytes(",
+            helper_yr + "@st.cache_data(show_spinner=False)\ndef detect_and_parse_sentinel_bytes(",
+            1,
+        )
+
+    # 4. Gantikan .fillna(2026) dalam parse_local_cdc_workbook dengan inferens tahun buku kerja aktif
+    src = src.replace(
+        "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(2026)",
+        "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(_pkd_infer_wb_year(tkh_in.fillna(tkh_ac).fillna(tkh_on), source_name))",
+    )
+    src = src.replace(
+        '"Epid_Tahun": t_b.dt.year.fillna(2026).values,',
+        '"Epid_Tahun": t_b.dt.year.fillna(_pkd_infer_wb_year(t_b, source_name)).values,',
+    )
+    src = src.replace(
+        '"Epid_Tahun": t_kej.fillna(t_tamat).dt.year.fillna(2026).astype(int).values,',
+        '"Epid_Tahun": t_kej.fillna(t_tamat).dt.year.fillna(_pkd_infer_wb_year(t_kej.fillna(t_tamat), source_name)).astype(int).values,',
+    )
+
+    # 5. Kemas kini pengiraan umur No. KP (MyKad) dalam Reten Sentinel Virologi supaya menyokong kelahiran 2027+
+    old_ic_block = (
+        '            ages, agrps, gends = [], [], []\n'
+        '            for ic_n, raw_k in zip(df_p["IC_Norm"], df_p["No_KP"]):\n'
+        '                if len(ic_n) == 12 and not re.search(r"[A-Za-z]", str(raw_k)):\n'
+        '                    yy, mm, dd = int(ic_n[:2]), int(ic_n[2:4]), int(ic_n[4:6])\n'
+        '                    if 1 <= mm <= 12 and 1 <= dd <= 31:\n'
+        '                        byr = (2000 + yy) if yy <= 26 else (1900 + yy)\n'
+        '                        ag = 2026 - byr'
+    )
+    new_ic_block = (
+        '            _ref_yr_ic = _pkd_infer_wb_year(df_p.get("Tkh_Sampel"), file_name) if "_pkd_infer_wb_year" in globals() else int(get_today_malaysia().year)\n'
+        '            _yy_cut = _ref_yr_ic % 100\n'
+        '            ages, agrps, gends = [], [], []\n'
+        '            for ic_n, raw_k in zip(df_p["IC_Norm"], df_p["No_KP"]):\n'
+        '                if len(ic_n) == 12 and not re.search(r"[A-Za-z]", str(raw_k)):\n'
+        '                    yy, mm, dd = int(ic_n[:2]), int(ic_n[2:4]), int(ic_n[4:6])\n'
+        '                    if 1 <= mm <= 12 and 1 <= dd <= 31:\n'
+        '                        byr = (2000 + yy) if yy <= _yy_cut else (1900 + yy)\n'
+        '                        ag = max(_ref_yr_ic - byr, 0)'
+    )
+    src = src.replace(old_ic_block, new_ic_block, 1)
+
+    # 6. Pengesanan helaian tahun dinamik bagi Reten Sentinel Klinikal ILI & AGE JKWPKL&P (2026/2025 -> 2027/2026 -> 2028/2027)
+    old_kl_top = (
+        '    sh_2026 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" in k_up and "KUALA LUMPUR" in k_up), None)\n'
+        '    sh_2025 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" not in k_up and "KUALA LUMPUR" in k_up), None)\n'
+        '    if sh_2026 is not None or sh_2025 is not None:'
+    )
+    new_kl_top = (
+        '    _kl_yeared, _kl_plain = [], []\n'
+        '    for _k_up, _orig_s in sh_map.items():\n'
+        '        if "KUALA LUMPUR" in _k_up:\n'
+        '            _m_sh_yr = re.search(r"(20\\d{2})", _k_up)\n'
+        '            if _m_sh_yr:\n'
+        '                _kl_yeared.append((int(_m_sh_yr.group(1)), _orig_s))\n'
+        '            else:\n'
+        '                _kl_plain.append(_orig_s)\n'
+        '    _kl_yeared.sort(key=lambda x: x[0], reverse=True)\n'
+        '    _m_fn_yr = re.search(r"(20\\d{2})", str(file_name or ""))\n'
+        '    _def_fn_yr = int(_m_fn_yr.group(1)) if _m_fn_yr else int(get_today_malaysia().year)\n'
+        '    if _kl_yeared:\n'
+        '        _cur_kl_yr, sh_2026 = _kl_yeared[0]\n'
+        '        if len(_kl_yeared) >= 2:\n'
+        '            _prev_kl_yr, sh_2025 = _kl_yeared[1]\n'
+        '        elif _kl_plain:\n'
+        '            _prev_kl_yr, sh_2025 = _cur_kl_yr - 1, _kl_plain[0]\n'
+        '        else:\n'
+        '            _prev_kl_yr, sh_2025 = _cur_kl_yr - 1, None\n'
+        '    elif _kl_plain:\n'
+        '        _cur_kl_yr, sh_2026 = _def_fn_yr, _kl_plain[0]\n'
+        '        _prev_kl_yr, sh_2025 = (_def_fn_yr - 1, _kl_plain[1]) if len(_kl_plain) >= 2 else (_def_fn_yr - 1, None)\n'
+        '    else:\n'
+        '        _cur_kl_yr, _prev_kl_yr, sh_2026, sh_2025 = _def_fn_yr, _def_fn_yr - 1, None, None\n'
+        '    if sh_2026 is not None or sh_2025 is not None:'
+    )
+    src = src.replace(old_kl_top, new_kl_top, 1)
+    src = src.replace(
+        "        df_c26 = _parse_master_sheet(sh_2026, 2026)\n        df_c25 = _parse_master_sheet(sh_2025, 2025)",
+        "        df_c26 = _parse_master_sheet(sh_2026, _cur_kl_yr)\n        df_c25 = _parse_master_sheet(sh_2025, _prev_kl_yr)",
+        1,
+    )
+
+    # 7. Segarkan versi cache dalaman supaya perubahan tahun terus berkuat kuasa
+    src = src.replace('_v="v2_sentinel_2026"', '_v="v4_sentinel_2027_ready"', 1)
+    src = src.replace('_cache_v="v9_tamat_due_28nov"', '_cache_v="v11_2027_rollover_ready"', 1)
+
+    # 8. Jadikan tajuk UI, lajur jadual POA & rujukan ambang sejarah bebas daripada tahun statik 2025/2026
+    ui_swaps = [
+        ("Indikator POA CDC 2026", "Indikator POA CDC"),
+        ("Indikator POA Survelan 2026", "Indikator POA Survelan"),
+        ("POA Cawangan Survelan 2026", "POA Cawangan Survelan"),
+        ("POA CDC 2026", "POA CDC"),
+        ("POA Survelan 2026", "POA Survelan"),
+        ("Pelan Tindakan 2026", "Pelan Tindakan"),
+        ("RETEN SENTINEL 2026.xlsx", "RETEN SENTINEL (Tahun Semasa).xlsx"),
+        ("RETEN SENTINEL ILI & AGE JKWPKL&P 2026.xlsx", "RETEN SENTINEL ILI & AGE JKWPKL&P.xlsx"),
+        ("Paras Alert Sejarah 2025", "Paras Alert Sejarah (Tahun Sebelum)"),
+        ("Ambang Alert 2025", "Ambang Alert Sejarah"),
+        ("Paras Alert Keseluruhan 2025", "Paras Alert Keseluruhan (Sejarah)"),
+        ("Paras Alert/Action Sejarah 2025", "Paras Alert/Action Sejarah"),
+        ("Alert 2025 (+1SD)", "Alert Sejarah (+1SD)"),
+        ("Action 2025 (+2SD)", "Action Sejarah (+2SD)"),
+        ("Paras Alert AGE 2025", "Paras Alert AGE (Sejarah)"),
+        ("Paras Action AGE 2025", "Paras Action AGE (Sejarah)"),
+        ("(2025–2026)", "(Multi-Tahun)"),
+    ]
+    for old_s, new_s in ui_swaps:
+        src = src.replace(old_s, new_s)
+
+    return src
+
+
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v4_hist_and_center"):
-    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan pengasingan selamat."""
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v5_2027_future_proof"):
+    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan sokongan peralihan tahun 2027+ automatik."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
 
     if os.path.basename(filepath) == DENGUE_FILE_PATH:
-        # 1. Gantikan pemuat sejarah & penggabung data supaya bebas daripada isu cache basi (None, None) & sokong multi-sheet Excel
+        # 1. Gantikan pemuat sejarah & penggabung data: sokong multi-sheet Excel + multi-fail tahunan (data_sejarah_2026.csv, dsb.)
         pat_hist = re.compile(
             r"(?:@st\.cache_data[^\n]*\n)?def read_raw_bytes\(raw_bytes,\s*file_name\):.*?(?=\ndef parse_address\(address\):)",
             re.DOTALL,
@@ -1121,7 +1303,7 @@ def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v4
         if pat_hist.search(src):
             src = pat_hist.sub(lambda _: DENGUE_HIST_PATCH_BLOCK, src, count=1)
 
-        # 2. Pastikan slider julat tahun berkembang secara automatik ke 2021-2026 sebaik sahaja data sejarah digabungkan
+        # 2. Pastikan slider julat tahun berkembang secara automatik (cth: 2021–2027) & labelnya dinamik
         old_slider = (
             '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
             '                                if yr_state_key not in st.session_state:\n'
@@ -1137,40 +1319,21 @@ def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v4
         if old_slider in src:
             src = src.replace(old_slider, new_slider, 1)
 
+        src = src.replace(
+            '"Seret Julat Tahun (2021 hingga 2026):"',
+            'f"Seret Julat Tahun ({min_yr_plot} hingga {max_yr_plot}):"',
+        )
+        src = src.replace(
+            'sub_str="Pernah lewat sebelum ini (2021–2026)",',
+            'sub_str=f"Pernah lewat sebelum ini ({int(df[\'Tarikh Daftar\'].dt.year.min()) if (\'Tarikh Daftar\' in df.columns and df[\'Tarikh Daftar\'].notna().any()) else 2021}–{target_yr_disp})",',
+        )
+        src = src.replace(
+            "kekerapan episod wabak (2021–2026)",
+            "kekerapan episod wabak (Sejarah Multi-Tahun)",
+        )
+
     elif os.path.basename(filepath) == SURVELAN_FILE_PATH:
-        # 0. Asingkan nama fail arkib supaya data_sejarah.xlsx hanya dibaca oleh DengueWatch
-        src = src.replace(
-            '        "data_sejarah.csv",\n        "data_sejarah.xlsx",\n        "data_sejarah.xls",\n        "historical_data.csv",\n        "historical_data.xlsx",',
-            '        "survelan_sejarah.csv",\n        "survelan_sejarah.xlsx",\n        "survelan_sejarah.xls",',
-            1,
-        )
-
-        # 1. Elakkan data_sejarah.csv milik DengueWatch dianggap sebagai ENOTIS aktif
-        old_repo_branch = (
-            '                if parsed["kind"] == "enotis":\n'
-            '                    enotis_list.append(parsed["df"])\n'
-            '                else:\n'
-            '                    local_bundles.append(parsed["bundle"])\n'
-            '                loaded_names.append(fn)'
-        )
-        new_repo_branch = (
-            '                if parsed["kind"] == "enotis":\n'
-            '                    if parsed["df"] is not None and not parsed["df"].empty:\n'
-            '                        enotis_list.append(parsed["df"])\n'
-            '                        loaded_names.append(fn)\n'
-            '                else:\n'
-            '                    local_bundles.append(parsed["bundle"])\n'
-            '                    loaded_names.append(fn)'
-        )
-        if old_repo_branch in src:
-            src = src.replace(old_repo_branch, new_repo_branch, 1)
-
-        # 2. Kekalkan SurveillanceWatch dalam Mod Sedia (Standby) sehingga sekurang-kurangnya 1 fail Survelan dimasukkan
-        src = src.replace(
-            "if uploaded_files or base_enotis or base_local:",
-            "if uploaded_files:",
-            1,
-        )
+        src = _apply_surveillance_2027_rollover_patches(src)
 
     return compile(src, filepath, "exec")
 
@@ -1761,8 +1924,8 @@ def build_5slot_master_checklist_html(vault: dict) -> str:
             "🏥 5. Sentinel ILI & AGE",
             ".xlsx (5 KK JKWPKL&P)",
             "#0d9488",
-            "Reten sindromik klinikal ILI (<18 & >18 tahun) dan AGE merentas 5 Klinik Kesihatan Sentinel KL & Putrajaya (2025–2026).",
-            "Memacu tren Purata Bergerak 5-Minggu (5-WMA), paras Alert/Action sejarah 2025 (+1SD/+2SD), dan penanda aras antara daerah.",
+            "Reten sindromik klinikal ILI (<18 & >18 tahun) dan AGE merentas 5 Klinik Kesihatan Sentinel KL & Putrajaya (Multi-Tahun).",
+            "Memacu tren Purata Bergerak 5-Minggu (5-WMA), paras Alert/Action sejarah tahun sebelum (+1SD/+2SD), dan penanda aras antara daerah.",
         ),
     ]
 
@@ -1988,8 +2151,13 @@ def render_command_hub():
     vault_tuple = tuple((fn, m["slot"], m["bytes"]) for fn, m in vault.items())
     dw_info, sw_info, df_cross_342 = compute_hub_bilik_gerakan_summary(vault_tuple)
 
-    hist_fp, hist_fn = find_repo_dengue_history_file()
-    has_repo_hist = hist_fp is not None
+    hist_files_found = find_repo_dengue_history_files()
+    has_repo_hist = len(hist_files_found) > 0
+    hist_fn = (
+        " + ".join(hist_files_found)
+        if len(hist_files_found) <= 2
+        else f"{len(hist_files_found)} Fail Arkib"
+    )
 
     # --- DUA KAD PORTAL UTAMA (BOLEH DIKLIK SEPENUHNYA + BUTANG PELANCAR) ---
     p_col1, p_col2 = st.columns(2)
@@ -2059,7 +2227,7 @@ def render_command_hub():
                 </div>
                 <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:1.42rem;font-weight:800;color:#0f172a;margin-bottom:4px;">🛡️ SurveillanceWatch Executive</div>
                 <div style="font-size:0.83rem;color:#334155;line-height:1.45;">
-                    Pipeline Penyakit Berjangkit (VPD, FWBD, Zoonosis & Survelan), SLA Daftar Kes ≤72 Jam, Laporan Akhir Wabak ≤30 Hari, Sentinel SIMKA (15 Sampel/Minggu), Tren 5-WMA ILI/AGE & Kad Skor 18 POA 2026.
+                    Pipeline Penyakit Berjangkit (VPD, FWBD, Zoonosis & Survelan), SLA Daftar Kes ≤72 Jam, Laporan Akhir Wabak ≤30 Hari, Sentinel SIMKA (15 Sampel/Minggu), Tren 5-WMA ILI/AGE & Kad Skor 18 POA Survelan.
                 </div>
                 <div class="pkd-portal-kpis">
                     <div class="pkd-mini-kpi">
