@@ -132,6 +132,69 @@ st.set_page_config = lambda *args, **kwargs: None
 
 
 # =========================================================
+# CSS PENJAJARAN TENGAH HERO BANNER (HUB + DENGUE + SURVELAN)
+# =========================================================
+HERO_CENTER_ENFORCER_CSS = """
+<style>
+body .stApp [data-testid="stMarkdownContainer"] .pkd-hub-hero,
+body .stApp [data-testid="stMarkdownContainer"] .lg-banner,
+body .stApp [data-testid="stMarkdownContainer"] .lg-landing-stage,
+.pkd-hub-hero, .lg-banner, .lg-landing-stage {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+}
+body .stApp [data-testid="stMarkdownContainer"] .pkd-hub-eyebrow,
+body .stApp [data-testid="stMarkdownContainer"] .lg-eyebrow,
+.pkd-hub-eyebrow, .lg-eyebrow {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: fit-content !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    text-align: center !important;
+}
+body .stApp [data-testid="stMarkdownContainer"] .pkd-hub-title,
+body .stApp [data-testid="stMarkdownContainer"] .lg-hero-title,
+body .stApp [data-testid="stMarkdownContainer"] h1.lg-hero-title,
+.pkd-hub-title, .lg-hero-title {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    text-align: center !important;
+    justify-content: center !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+body .stApp [data-testid="stMarkdownContainer"] .pkd-hub-sub,
+body .stApp [data-testid="stMarkdownContainer"] .lg-hero-sub,
+body .stApp [data-testid="stMarkdownContainer"] p.lg-hero-sub,
+.pkd-hub-sub, .lg-hero-sub {
+    display: block !important;
+    width: 100% !important;
+    max-width: 900px !important;
+    text-align: center !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+body .stApp [data-testid="stMarkdownContainer"] .lg-pill-row,
+.lg-pill-row {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    align-items: center !important;
+    width: 100% !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+}
+</style>
+"""
+
+
+# =========================================================
 # KELAS FAIL MAYA & ENJIN KLASIFIKASI SKEMA 5-FAIL AUTOMATIK
 # =========================================================
 class VirtualUploadedFile(io.BytesIO):
@@ -174,6 +237,40 @@ def df_to_excel_safe_csv(df_in: pd.DataFrame) -> bytes:
                 lambda v: f'="{v}"' if isinstance(v, str) and re.match(r"^\d{1,2}/\d{1,2}/\d{4}$", v.strip()) else v
             )
     return df_exp.to_csv(index=False).encode("utf-8-sig")
+
+
+def find_repo_dengue_history_file():
+    """Mencari fail data_sejarah di dalam folder kerja atau folder skrip."""
+    candidate_names = [
+        "data_sejarah.csv",
+        "data_sejarah.xlsx",
+        "data_sejarah.xls",
+        "historical_data.csv",
+        "historical_data.xlsx",
+    ]
+    base_dirs = [os.getcwd()]
+    try:
+        s_dir = os.path.dirname(os.path.abspath(__file__))
+        if s_dir not in base_dirs:
+            base_dirs.append(s_dir)
+    except Exception:
+        pass
+
+    for d_path in base_dirs:
+        for fn in candidate_names:
+            fp = os.path.join(d_path, fn)
+            if os.path.isfile(fp):
+                return fp, fn
+        try:
+            for actual_fn in sorted(os.listdir(d_path)):
+                low = actual_fn.lower()
+                if (low.startswith("data_sejarah") or low.startswith("historical_data")) and low.endswith((".csv", ".xlsx", ".xls")):
+                    fp = os.path.join(d_path, actual_fn)
+                    if os.path.isfile(fp):
+                        return fp, actual_fn
+        except Exception:
+            pass
+    return None, None
 
 
 @st.cache_data(show_spinner=False)
@@ -440,7 +537,10 @@ def _read_tabular_flexible(raw_b: bytes, fname: str) -> pd.DataFrame:
     df = None
     if not fn_l.endswith(".csv"):
         try:
-            df = pd.read_excel(io.BytesIO(raw_b))
+            xls = pd.ExcelFile(io.BytesIO(raw_b))
+            sheets = [pd.read_excel(xls, sheet_name=s) for s in xls.sheet_names]
+            sheets = [s for s in sheets if s is not None and not s.empty]
+            df = pd.concat(sheets, ignore_index=True) if len(sheets) > 1 else (sheets[0] if sheets else None)
         except Exception:
             df = None
     if df is None:
@@ -463,7 +563,7 @@ def _read_tabular_flexible(raw_b: bytes, fname: str) -> pd.DataFrame:
         return pd.DataFrame()
     df.columns = [str(c).strip() for c in df.columns]
     if "Tarikh Daftar" not in df.columns and "Diagnosis" not in df.columns:
-        for i in range(min(10, len(df))):
+        for i in range(min(12, len(df))):
             r_vals = [str(v).strip() for v in df.iloc[i].values]
             if "Tarikh Daftar" in r_vals or "Lokaliti (Alamat Semasa)" in r_vals or "Diagnosis" in r_vals:
                 df.columns = r_vals
@@ -573,7 +673,7 @@ def compute_hub_bilik_gerakan_summary(vault_items_tuple: tuple):
 
         if {"Jenis Kes", "Wabak No", "Wabak Status"}.issubset(df_dw.columns):
             df_wa = df_dw[
-                (df_dw["Jenis Kes"].astype(str).str.strip() == "Wabak")
+                (df_dw["Jenis Kes"].astype(str).str.strip().str.upper() == "WABAK")
                 & pd.to_numeric(df_dw["Wabak No"], errors="coerce").notna()
                 & (~df_dw["Wabak Status"].astype(str).str.contains("Tamat", case=False, na=False))
             ]
@@ -729,23 +829,314 @@ def compute_hub_bilik_gerakan_summary(vault_items_tuple: tuple):
 
 
 # =========================================================
-# PENYEDIAAN & PELAKSANAAN MODUL ANAK (SIFAR UBAH SUAI KOD ASAL)
+# PATCH MASA-KOMPILASI DENGUEWATCH (ARKIB 5 TAHUN MULTI-SHEET & BEBAS CACHE BASI)
 # =========================================================
+DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_clean_edenggi_sheet(df):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df = df.copy()
+    df.columns = df.columns.astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+
+    known_hdrs = {"TARIKH DAFTAR", "LOKALITI (ALAMAT SEMASA)", "TKH NOTIFIKASI", "JENIS KES", "WABAK NO"}
+    cur_up = {str(c).upper() for c in df.columns}
+    if len(cur_up.intersection(known_hdrs)) < 2:
+        for i in range(min(15, len(df))):
+            row_vals = [re.sub(r"\s+", " ", str(v)).strip() for v in df.iloc[i].values]
+            row_up = {v.upper() for v in row_vals}
+            if len(row_up.intersection(known_hdrs)) >= 2:
+                df.columns = row_vals
+                df = df.iloc[i + 1 :].reset_index(drop=True)
+                break
+
+    alias_map = {
+        "TKH DAFTAR": "Tarikh Daftar",
+        "TARIKH PENDAFTARAN": "Tarikh Daftar",
+        "TARIKH NOTIFIKASI": "Tkh Notifikasi",
+        "TKH ONSET": "Tarikh Onset",
+        "LOKALITI": "Lokaliti (Alamat Semasa)",
+        "NAMA LOKALITI": "Lokaliti (Alamat Semasa)",
+        "NO WABAK": "Wabak No",
+        "NO. WABAK": "Wabak No",
+        "STATUS WABAK": "Wabak Status",
+        "NO NOTIFIKASI": "Notifikasi No",
+        "NO. NOTIFIKASI": "Notifikasi No",
+        "NOTIFIKASI NO": "Notifikasi No",
+        "NO KES": "Kes No",
+        "NO. KES": "Kes No",
+        "KES NO": "Kes No",
+        "EPID TAHUN": "Epid Tahun (Tkh Daftar)",
+        "TAHUN EPID": "Epid Tahun (Tkh Daftar)",
+        "EPID MINGGU": "Epid Minggu (Tkh Daftar)",
+        "MINGGU EPID": "Epid Minggu (Tkh Daftar)",
+    }
+    existing_cols = set(df.columns)
+    rename_dict = {}
+    for col in df.columns:
+        c_up = str(col).strip().upper()
+        if c_up in alias_map and alias_map[c_up] not in existing_cols:
+            rename_dict[col] = alias_map[c_up]
+            existing_cols.add(alias_map[c_up])
+    if rename_dict:
+        df = df.rename(columns=rename_dict)
+
+    return df.dropna(how="all").reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def read_raw_bytes(raw_bytes, file_name, _v="v3_pkd_hist_multisheet"):
+    """Membaca fail Excel (.xlsx, .xls — termasuk berbilang helaian tahun) dan CSV secara automatik."""
+    fname_low = str(file_name).lower()
+    df = None
+
+    def try_read_csv(data_bytes):
+        for enc in ["utf-8-sig", "utf-8", "cp1252", "latin1"]:
+            try:
+                temp_df = pd.read_csv(io.BytesIO(data_bytes), encoding=enc, sep=None, engine="python")
+                if temp_df is not None and len(temp_df.columns) > 1:
+                    return _pkd_clean_edenggi_sheet(temp_df)
+            except Exception:
+                continue
+        return None
+
+    if fname_low.endswith(".csv"):
+        df = try_read_csv(raw_bytes)
+        if df is None or df.empty:
+            raise ValueError("Fail CSV tidak dapat dibaca. Sila pastikan format lajur adalah sah.")
+    else:
+        try:
+            xls = pd.ExcelFile(io.BytesIO(raw_bytes))
+            sheet_dfs = []
+            req_markers = {"Tarikh Daftar", "Lokaliti (Alamat Semasa)", "Tkh Notifikasi", "Wabak No", "Jenis Kes"}
+            for sh in xls.sheet_names:
+                raw_sh = pd.read_excel(xls, sheet_name=sh)
+                clean_sh = _pkd_clean_edenggi_sheet(raw_sh)
+                if not clean_sh.empty and len(set(clean_sh.columns).intersection(req_markers)) >= 2:
+                    sheet_dfs.append(clean_sh)
+            if sheet_dfs:
+                df = pd.concat(sheet_dfs, ignore_index=True) if len(sheet_dfs) > 1 else sheet_dfs[0]
+            elif xls.sheet_names:
+                df = _pkd_clean_edenggi_sheet(pd.read_excel(xls, sheet_name=xls.sheet_names[0]))
+        except Exception:
+            df = try_read_csv(raw_bytes)
+            if df is None:
+                html_tables = pd.read_html(io.BytesIO(raw_bytes))
+                if html_tables:
+                    df = _pkd_clean_edenggi_sheet(html_tables[0])
+
+    if df is None or df.empty:
+        raise ValueError("Fail kosong atau tidak mengandungi data.")
+
+    if "Wabak No" in df.columns:
+        raw_wno = df["Wabak No"]
+        num_wno = pd.to_numeric(raw_wno, errors="coerce")
+        mask_nonnum = (
+            raw_wno.notna()
+            & num_wno.isna()
+            & (~raw_wno.astype(str).str.strip().str.upper().isin(["", "NAN", "NONE", "-", "TIADA", "0"]))
+        )
+        if mask_nonnum.any():
+            extracted = raw_wno[mask_nonnum].astype(str).str.replace(r"[^0-9]", "", regex=True)
+            num_wno.loc[mask_nonnum] = pd.to_numeric(extracted, errors="coerce")
+        df["Wabak No"] = num_wno
+
+    for col in [
+        "Jenis Kes",
+        "Wabak Status",
+        "Lokaliti (Alamat Semasa)",
+        "Pihak Pentadbir Lokaliti",
+        "Kemudahan Kesihatan(Maklumat Pemberitahu)",
+        "Jenis Kemudahan Kesihatan(Maklumat Pemberitahu)",
+    ]:
+        if col in df.columns:
+            s_col = df[col].where(df[col].notna(), pd.NA)
+            s_col = s_col.astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+            s_col = s_col.replace({"nan": pd.NA, "None": pd.NA, "NaT": pd.NA, "<NA>": pd.NA, "": pd.NA})
+            df[col] = s_col
+
+    if "Jenis Kes" in df.columns:
+        jk_up = df["Jenis Kes"].astype(str).str.upper().str.strip()
+        df.loc[jk_up == "WABAK", "Jenis Kes"] = "Wabak"
+        df.loc[jk_up.isin(["SATU KES", "SPORADIK", "SINGLE", "KES TUNGGAL"]), "Jenis Kes"] = "Satu Kes"
+        if "Wabak No" in df.columns:
+            df.loc[df["Jenis Kes"].isna() & df["Wabak No"].notna(), "Jenis Kes"] = "Wabak"
+            df.loc[df["Jenis Kes"].isna() & df["Wabak No"].isna(), "Jenis Kes"] = "Satu Kes"
+
+    if "Lokaliti (Alamat Semasa)" in df.columns:
+        df["Lokaliti (Alamat Semasa)"] = df["Lokaliti (Alamat Semasa)"].where(
+            df["Lokaliti (Alamat Semasa)"].isna(),
+            df["Lokaliti (Alamat Semasa)"].astype(str).str.upper().str.strip(),
+        )
+
+    date_cols = [
+        "Tarikh Daftar",
+        "Tarikh Onset",
+        "Tkh Notifikasi",
+        "Tkh Input Notifikasi",
+        "Tarikh Diagnosis",
+        "Tarikh Siasatan Kes",
+        "Tkh PTP Aktiviti Pertama",
+        "Tkh SRT Aktiviti Pertama",
+        "Tkh ULV Aktiviti Pertama",
+    ]
+    for date_col in date_cols:
+        if date_col in df.columns and not pd.api.types.is_datetime64_any_dtype(df[date_col]):
+            try:
+                df[date_col] = pd.to_datetime(df[date_col], format="mixed", dayfirst=True, errors="coerce")
+            except Exception:
+                df[date_col] = pd.to_datetime(df[date_col], dayfirst=True, errors="coerce")
+
+    if "Tarikh Daftar" not in df.columns and "Tkh Notifikasi" in df.columns:
+        df["Tarikh Daftar"] = df["Tkh Notifikasi"]
+    elif "Tarikh Daftar" in df.columns and "Tkh Notifikasi" in df.columns:
+        df["Tarikh Daftar"] = df["Tarikh Daftar"].fillna(df["Tkh Notifikasi"])
+
+    if "Tarikh Daftar" in df.columns:
+        if "Epid Tahun (Tkh Daftar)" not in df.columns:
+            df["Epid Tahun (Tkh Daftar)"] = df["Tarikh Daftar"].dt.year
+        else:
+            df["Epid Tahun (Tkh Daftar)"] = pd.to_numeric(
+                df["Epid Tahun (Tkh Daftar)"], errors="coerce"
+            ).fillna(df["Tarikh Daftar"].dt.year)
+
+        if "Epid Minggu (Tkh Daftar)" not in df.columns:
+            df["Epid Minggu (Tkh Daftar)"] = df["Tarikh Daftar"].dt.isocalendar().week.astype(float)
+        else:
+            df["Epid Minggu (Tkh Daftar)"] = pd.to_numeric(
+                df["Epid Minggu (Tkh Daftar)"], errors="coerce"
+            ).fillna(df["Tarikh Daftar"].dt.isocalendar().week.astype(float))
+
+    if "Wabak Status" in df.columns and "Jenis Kes" in df.columns:
+        df.loc[(df["Jenis Kes"] == "Wabak") & df["Wabak Status"].isna(), "Wabak Status"] = "Wabak Tamat"
+    elif "Wabak Status" not in df.columns and "Jenis Kes" in df.columns:
+        df["Wabak Status"] = np.where(df["Jenis Kes"] == "Wabak", "Wabak Tamat", pd.NA)
+
+    return df
+
+
+def load_data(uploaded_file):
+    return read_raw_bytes(uploaded_file.getvalue(), uploaded_file.name)
+
+
+@st.cache_data(show_spinner="Memuatkan pangkalan data sejarah 5 tahun...")
+def _load_hist_file_by_sig(fpath: str, mtime: float, fsize: int):
+    with open(fpath, "rb") as f:
+        raw_b = f.read()
+    return read_raw_bytes(raw_b, os.path.basename(fpath))
+
+
+def load_historical_data():
+    """Mengesan fail data_sejarah secara dinamik (tanpa cache basi) mengikut tandatangan fail terkini."""
+    candidate_names = [
+        "data_sejarah.csv",
+        "data_sejarah.xlsx",
+        "data_sejarah.xls",
+        "historical_data.csv",
+        "historical_data.xlsx",
+    ]
+    base_dirs = [os.getcwd()]
+    try:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in base_dirs:
+            base_dirs.append(script_dir)
+    except Exception:
+        pass
+
+    for d_path in base_dirs:
+        for fname in candidate_names:
+            full_p = os.path.join(d_path, fname)
+            if os.path.isfile(full_p):
+                st_info = os.stat(full_p)
+                return _load_hist_file_by_sig(full_p, st_info.st_mtime, st_info.st_size), fname
+
+        try:
+            for actual_fn in sorted(os.listdir(d_path)):
+                low_fn = actual_fn.lower()
+                if (low_fn.startswith("data_sejarah") or low_fn.startswith("historical_data")) and low_fn.endswith((".csv", ".xlsx", ".xls")):
+                    full_p = os.path.join(d_path, actual_fn)
+                    if os.path.isfile(full_p):
+                        st_info = os.stat(full_p)
+                        return _load_hist_file_by_sig(full_p, st_info.st_mtime, st_info.st_size), actual_fn
+        except Exception:
+            pass
+
+    return None, None
+
+
+def merge_datasets(df_hist, df_current):
+    """Menggabungkan data sejarah 5 tahun dengan data tahun semasa secara selamat tanpa menggugurkan baris NaN."""
+    if df_hist is None and df_current is None:
+        return None
+    if df_hist is None:
+        return df_current.copy()
+    if df_current is None:
+        return df_hist.copy()
+
+    combined = pd.concat([df_hist, df_current], ignore_index=True)
+
+    def _dedup_non_null_id(df_in, id_col):
+        s_raw = df_in[id_col]
+        valid_mask = s_raw.notna()
+        s_clean = s_raw[valid_mask].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+        valid_mask = valid_mask & (~s_clean.str.upper().isin(["", "NAN", "NONE", "NAT", "<NA>", "-"]))
+        if not valid_mask.any():
+            return df_in, False
+        df_valid = df_in.loc[valid_mask].copy()
+        df_valid["_dedup_id"] = s_clean.loc[df_valid.index]
+        df_valid = df_valid.drop_duplicates(subset=["_dedup_id"], keep="last").drop(columns=["_dedup_id"])
+        df_missing = df_in.loc[~valid_mask].copy()
+        dedup_fb = [c for c in ["Lokaliti (Alamat Semasa)", "Tarikh Daftar", "No Rumah", "Wabak No"] if c in df_missing.columns]
+        if dedup_fb and not df_missing.empty:
+            df_missing = df_missing.drop_duplicates(subset=dedup_fb, keep="last")
+        out = pd.concat([df_missing, df_valid], ignore_index=False).sort_index().reset_index(drop=True)
+        return out, True
+
+    if "Notifikasi No" in combined.columns and combined["Notifikasi No"].notna().any():
+        combined, ok = _dedup_non_null_id(combined, "Notifikasi No")
+        if ok:
+            return combined
+    if "Kes No" in combined.columns and combined["Kes No"].notna().any():
+        combined, ok = _dedup_non_null_id(combined, "Kes No")
+        if ok:
+            return combined
+
+    dedup_cols = [c for c in ["Lokaliti (Alamat Semasa)", "Tarikh Daftar", "No Rumah", "Wabak No"] if c in combined.columns]
+    if dedup_cols:
+        combined = combined.drop_duplicates(subset=dedup_cols, keep="last")
+    return combined.reset_index(drop=True)
+'''
+
+
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float):
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v4_hist_and_center"):
     """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan pengasingan selamat."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
 
     if os.path.basename(filepath) == DENGUE_FILE_PATH:
-        if "def read_raw_bytes(raw_bytes, file_name):" in src:
-            prefix_chk = src.split("def read_raw_bytes(raw_bytes, file_name):")[0][-90:]
-            if "@st.cache_data" not in prefix_chk:
-                src = src.replace(
-                    "def read_raw_bytes(raw_bytes, file_name):",
-                    "@st.cache_data(show_spinner=False)\ndef read_raw_bytes(raw_bytes, file_name):",
-                    1,
-                )
+        # 1. Gantikan pemuat sejarah & penggabung data supaya bebas daripada isu cache basi (None, None) & sokong multi-sheet Excel
+        pat_hist = re.compile(
+            r"(?:@st\.cache_data[^\n]*\n)?def read_raw_bytes\(raw_bytes,\s*file_name\):.*?(?=\ndef parse_address\(address\):)",
+            re.DOTALL,
+        )
+        if pat_hist.search(src):
+            src = pat_hist.sub(lambda _: DENGUE_HIST_PATCH_BLOCK, src, count=1)
+
+        # 2. Pastikan slider julat tahun berkembang secara automatik ke 2021-2026 sebaik sahaja data sejarah digabungkan
+        old_slider = (
+            '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
+            '                                if yr_state_key not in st.session_state:\n'
+            '                                    st.session_state[yr_state_key] = (min_yr_plot, max_yr_plot)'
+        )
+        new_slider = (
+            '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
+            '                                yr_bounds_key = f"_yr_bounds_{pilihan_lokaliti}"\n'
+            '                                if (yr_state_key not in st.session_state) or (st.session_state.get(yr_bounds_key) != (min_yr_plot, max_yr_plot)):\n'
+            '                                    st.session_state[yr_state_key] = (min_yr_plot, max_yr_plot)\n'
+            '                                    st.session_state[yr_bounds_key] = (min_yr_plot, max_yr_plot)'
+        )
+        if old_slider in src:
+            src = src.replace(old_slider, new_slider, 1)
+
     elif os.path.basename(filepath) == SURVELAN_FILE_PATH:
         # 0. Asingkan nama fail arkib supaya data_sejarah.xlsx hanya dibaca oleh DengueWatch
         src = src.replace(
@@ -754,7 +1145,7 @@ def get_compiled_child_module(filepath: str, mtime: float):
             1,
         )
 
-        # 1. Elakkan data_sejarah.csv milik DengueWatch (0 baris Diagnosis) dianggap sebagai ENOTIS aktif
+        # 1. Elakkan data_sejarah.csv milik DengueWatch dianggap sebagai ENOTIS aktif
         old_repo_branch = (
             '                if parsed["kind"] == "enotis":\n'
             '                    enotis_list.append(parsed["df"])\n'
@@ -1127,6 +1518,10 @@ st.markdown(
     }
 
     .pkd-hub-hero {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
+        justify-content: center !important;
         background:
             radial-gradient(circle at 12% 20%, rgba(14, 165, 233, 0.16), transparent 44%),
             radial-gradient(circle at 88% 20%, rgba(16, 185, 129, 0.18), transparent 44%),
@@ -1137,12 +1532,14 @@ st.markdown(
         border-radius: 26px;
         padding: 28px 28px 22px 28px;
         box-shadow: 0 22px 54px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 1);
-        text-align: center;
+        text-align: center !important;
         margin-bottom: 16px;
     }
     .pkd-hub-eyebrow {
-        display: inline-flex;
-        align-items: center;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        width: fit-content !important;
         gap: 8px;
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.72rem;
@@ -1153,7 +1550,7 @@ st.markdown(
         border: 1px solid rgba(14, 165, 233, 0.3);
         padding: 5px 14px;
         border-radius: 999px;
-        margin-bottom: 10px;
+        margin: 0 auto 10px auto !important;
     }
     .pkd-hub-dot {
         width: 8px;
@@ -1164,20 +1561,27 @@ st.markdown(
         animation: hubPulseGreen 2s infinite;
     }
     .pkd-hub-title {
+        display: block !important;
+        width: 100% !important;
+        text-align: center !important;
         font-family: 'Plus Jakarta Sans', sans-serif;
         font-size: 2.0rem;
         font-weight: 800;
         background: linear-gradient(95deg, #0369a1 0%, #1e3a8a 42%, #065f46 72%, #059669 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
-        margin: 0 0 6px 0;
-        line-height: 1.2;
+        margin: 0 auto 8px auto !important;
+        line-height: 1.22;
     }
     .pkd-hub-sub {
+        display: block !important;
+        width: 100% !important;
+        max-width: 880px !important;
+        text-align: center !important;
         font-size: 0.92rem;
         color: #475569;
-        max-width: 880px;
-        margin: 0 auto;
+        margin: 0 auto !important;
+        line-height: 1.5;
     }
 
     .pkd-5slot-panel {
@@ -1300,6 +1704,7 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
 
 
 # =========================================================
@@ -1518,7 +1923,6 @@ def render_command_hub():
     today_my = get_today_malaysia()
     iso_wk = int(today_my.isocalendar().week)
 
-    # Bersihkan pemasa HUD SurveillanceWatch jika pengguna kembali ke Hub
     components.html(
         """
         <script>
@@ -1536,14 +1940,13 @@ def render_command_hub():
         f"""
         <div class="pkd-hub-hero">
             <div class="pkd-hub-eyebrow"><span class="pkd-hub-dot"></span> {html.escape(HUB_ORG_EYEBROW)} • {fmt_date_short(today_my)} (ME {iso_wk:02d})</div>
-            <h1 class="pkd-hub-title">🏛️ {html.escape(HUB_BRAND_TITLE)}</h1>
-            <p class="pkd-hub-sub">Gerbang Perisikan Epidemiologi Bersepadu — Seret masuk fail harian ke dalam <b>Zon Muat Naik Pintar 5-Fail</b> di bawah untuk pengelasan skema automatik, atau klik terus mana-mana portal unit untuk masuk.</p>
+            <div class="pkd-hub-title">🏛️ {html.escape(HUB_BRAND_TITLE)}</div>
+            <div class="pkd-hub-sub">Gerbang Perisikan Epidemiologi Bersepadu — Seret masuk fail harian ke dalam <b>Zon Muat Naik Pintar 5-Fail</b> di bawah untuk pengelasan skema automatik, atau klik terus mana-mana portal unit untuk masuk.</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    # Bar Tetapan Pantas & Kotak Universal 5-File Smart Dropzone
     opt_c1, opt_c2 = st.columns([2.6, 1.0])
     with opt_c1:
         auto_go = st.toggle(
@@ -1585,11 +1988,8 @@ def render_command_hub():
     vault_tuple = tuple((fn, m["slot"], m["bytes"]) for fn, m in vault.items())
     dw_info, sw_info, df_cross_342 = compute_hub_bilik_gerakan_summary(vault_tuple)
 
-    # Semak sama ada arkib sejarah DengueWatch wujud dalam repositori
-    has_repo_hist = any(
-        os.path.exists(fn)
-        for fn in ["data_sejarah.csv", "data_sejarah.xlsx", "data_sejarah.xls", "historical_data.csv", "historical_data.xlsx"]
-    )
+    hist_fp, hist_fn = find_repo_dengue_history_file()
+    has_repo_hist = hist_fp is not None
 
     # --- DUA KAD PORTAL UTAMA (BOLEH DIKLIK SEPENUHNYA + BUTANG PELANCAR) ---
     p_col1, p_col2 = st.columns(2)
@@ -1599,7 +1999,7 @@ def render_command_hub():
             f'<span style="background:#dcfce7;color:#166534;border:1px solid #86efac;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">✅ DATA AKTIF ({dw_info["n_files"]} Fail)</span>'
             if dw_info["ready"]
             else (
-                '<span style="background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">🗄️ ARKIB SEJARAH SEDIA • STANDBY</span>'
+                f'<span style="background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">🗄️ ARKIB ({html.escape(str(hist_fn))}) SEDIA • STANDBY</span>'
                 if has_repo_hist
                 else '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">⏳ MOD SEDIA (STANDBY)</span>'
             )
@@ -1619,7 +2019,7 @@ def render_command_hub():
                 <div class="pkd-portal-kpis">
                     <div class="pkd-mini-kpi">
                         <div class="pkd-mini-kpi-val">{f"{dw_info['n_rows']:,}" if dw_info['ready'] else "-"}</div>
-                        <div class="pkd-mini-kpi-lbl">Rekod e-Denggi ({dw_info['ref_date']})</div>
+                        <div class="pkd-mini-kpi-lbl">Rekod Harian ({dw_info['ref_date']})</div>
                     </div>
                     <div class="pkd-mini-kpi">
                         <div class="pkd-mini-kpi-val" style="color:{'#dc2626' if dw_info['n_active_wabak'] > 0 else '#0f172a'};">{dw_info['n_active_wabak'] if dw_info['ready'] else "-"}</div>
@@ -1688,7 +2088,6 @@ def render_command_hub():
             use_container_width=True,
         )
 
-    # Butang pencetus tersembunyi supaya keseluruhan kad portal boleh diklik terus
     st.button("HUB_JUMP_dengue", key="hub_jump_trigger_dw", on_click=switch_active_unit, args=(UNIT_DENGUE,))
     st.button("HUB_JUMP_survelan", key="hub_jump_trigger_sw", on_click=switch_active_unit, args=(UNIT_SURVELAN,))
     components.html(
@@ -1727,7 +2126,6 @@ def render_command_hub():
         height=0,
     )
 
-    # --- PANEL EKSEKUTIF MERENTAS UNIT: BILIK GERAKAN DAERAH & AUDIT AKTA 342 ---
     if dw_info["ready"] and sw_info["ready"]:
         st.markdown("---")
         st.subheader("🏛️ Ringkasan Eksekutif Merentas Unit — Bilik Gerakan Daerah (Vektor × Survelan & CDC)")
@@ -1793,7 +2191,6 @@ def run_child_dashboard(target_unit: str):
         )
         return
 
-    # Pasang pemintas fail pintar sebelum menjalankan modul anak
     st.file_uploader = _pkd_vault_aware_file_uploader
     st._sw_orig_file_uploader = _pkd_vault_aware_file_uploader
 
@@ -1806,6 +2203,8 @@ def run_child_dashboard(target_unit: str):
             "__builtins__": __builtins__,
         }
         exec(code_obj, mod_globals)
+        # Suntik semula CSS penjajaran tengah selepas <style> modul anak supaya kekal di tengah
+        st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
     except Exception as exc:
         st.error(f"Ralat semasa memuatkan modul {unit_title}: {exc}")
 
