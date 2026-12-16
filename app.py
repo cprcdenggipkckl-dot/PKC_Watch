@@ -2154,7 +2154,7 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
 
 
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v6_epid_alert_curve_ws1"):
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v7_epid_alert_curve_live"):
     """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan Keluk Alert/Epid Daerah & sokongan 2027+."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
@@ -2170,12 +2170,13 @@ def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v6
 
         # 2. Paparkan Keluk Epidemik Daerah, Garisan Alert & Epid di Workspace 1 (tepat di bawah jadual STATUS WABAK)
         pat_gps_hook = re.compile(
-            r"(^                # --- PETA INTERAKTIF KLUSTER & HOTSPOT GPS MALAYSIA[^\n]*\n)",
+            r"(^([ \t]*)# --- PETA INTERAKTIF KLUSTER & HOTSPOT GPS MALAYSIA[^\n]*\n)",
             re.MULTILINE,
         )
-        if pat_gps_hook.search(src) and "render_district_epid_alert_curve_section(" not in src:
+        call_stmt = "render_district_epid_alert_curve_section(df, active_rep_ts, data_ref_date)"
+        if pat_gps_hook.search(src) and call_stmt not in src:
             src = pat_gps_hook.sub(
-                r"                render_district_epid_alert_curve_section(df, active_rep_ts, data_ref_date)\n\n\1",
+                lambda m: f"{m.group(2)}{call_stmt}\n\n{m.group(1)}",
                 src,
                 count=1,
             )
