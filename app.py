@@ -829,7 +829,32 @@ def compute_hub_bilik_gerakan_summary(vault_items_tuple: tuple):
 # =========================================================
 # PATCH MASA-KOMPILASI 2027+ FUTURE-PROOF (DENGUEWATCH & SURVEILLANCEWATCH)
 # =========================================================
-DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_clean_edenggi_sheet(df):
+DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_excel_round_int(val: float) -> int:
+    """Pembundaran tepat mengikut fungsi Microsoft Excel =ROUND(x, 0) (round half-up untuk angka positif)."""
+    if pd.isna(val):
+        return 0
+    return int(np.floor(float(val) + 0.5))
+
+
+def _pkd_kkm_epi_year_week(dt_series: pd.Series):
+    """Mengira Tahun Epid & Minggu Epid (Ahad–Sabtu) mengikut kalendar rasmi KKM / CDC MMWR."""
+    s = pd.to_datetime(dt_series, errors="coerce").dt.normalize()
+    offset_from_sun = (s.dt.dayofweek + 1) % 7
+    week_sunday = s - pd.to_timedelta(offset_from_sun, unit="D")
+    week_wednesday = week_sunday + pd.Timedelta(days=3)
+    epi_year = week_wednesday.dt.year
+
+    valid_yr = epi_year.dropna().astype(int)
+    jan4_full = pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    if not valid_yr.empty:
+        jan4_full.loc[valid_yr.index] = pd.to_datetime(valid_yr.astype(str) + "-01-04")
+    off_jan4 = (jan4_full.dt.dayofweek + 1) % 7
+    wk1_sunday = jan4_full - pd.to_timedelta(off_jan4, unit="D")
+    epi_week = ((week_sunday - wk1_sunday).dt.days // 7) + 1
+    return epi_year, epi_week
+
+
+def _pkd_clean_edenggi_sheet(df):
     if df is None or df.empty:
         return pd.DataFrame()
     df = df.copy()
@@ -881,7 +906,7 @@ DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_clean_edenggi_sheet(df):
 
 
 @st.cache_data(show_spinner=False)
-def read_raw_bytes(raw_bytes, file_name, _v="v4_pkd_2027_rollover"):
+def read_raw_bytes(raw_bytes, file_name, _v="v5_pkd_kkm_epiweek"):
     """Membaca fail Excel (.xlsx, .xls — termasuk berbilang helaian tahun) dan CSV secara automatik."""
     fname_low = str(file_name).lower()
     df = None
@@ -989,19 +1014,20 @@ def read_raw_bytes(raw_bytes, file_name, _v="v4_pkd_2027_rollover"):
         df["Tarikh Daftar"] = df["Tarikh Daftar"].fillna(df["Tkh Notifikasi"])
 
     if "Tarikh Daftar" in df.columns:
+        _kkm_yr_fb, _kkm_me_fb = _pkd_kkm_epi_year_week(df["Tarikh Daftar"])
         if "Epid Tahun (Tkh Daftar)" not in df.columns:
-            df["Epid Tahun (Tkh Daftar)"] = df["Tarikh Daftar"].dt.year
+            df["Epid Tahun (Tkh Daftar)"] = _kkm_yr_fb
         else:
             df["Epid Tahun (Tkh Daftar)"] = pd.to_numeric(
                 df["Epid Tahun (Tkh Daftar)"], errors="coerce"
-            ).fillna(df["Tarikh Daftar"].dt.year)
+            ).fillna(_kkm_yr_fb)
 
         if "Epid Minggu (Tkh Daftar)" not in df.columns:
-            df["Epid Minggu (Tkh Daftar)"] = df["Tarikh Daftar"].dt.isocalendar().week.astype(float)
+            df["Epid Minggu (Tkh Daftar)"] = _kkm_me_fb
         else:
-            df["Epid Minggu (Tkh Daftar)"] = pd.to_numeric(
-                df["Epid Minggu (Tkh Daftar)"], errors="coerce"
-            ).fillna(df["Tarikh Daftar"].dt.isocalendar().week.astype(float))
+            _raw_em = pd.to_numeric(df["Epid Minggu (Tkh Daftar)"], errors="coerce")
+            _raw_em = _raw_em.where(_raw_em.between(1, 53), np.nan)
+            df["Epid Minggu (Tkh Daftar)"] = _raw_em.fillna(_kkm_me_fb)
 
     if "Wabak Status" in df.columns and "Jenis Kes" in df.columns:
         df.loc[(df["Jenis Kes"] == "Wabak") & df["Wabak Status"].isna(), "Wabak Status"] = "Wabak Tamat"
@@ -1119,19 +1145,865 @@ def load_historical_data():
     if not found:
         return None, None
     return _load_merged_hist_archives(tuple(found))
+
+
+def compute_district_epid_thresholds(df: pd.DataFrame, active_rep_ts: pd.Timestamp, baseline_me_mode: str = "ALL_ACTUAL"):
+    """
+    Membina matriks kes mingguan ME 1–53 merentas tahun sejarah & tahun semasa serta mengira
+    Garisan Purata (Mean), Median, Garisan Amaran (Alert = Mean + 1 SD), dan Garisan Wabak (Epid = Mean + 2 SD)
+    berdasarkan baseline 5 tahun lengkap terdahulu (cth: 2021–2025 bagi 2026; automatik 2022–2026 bagi 2027).
+    """
+    rep_ts = pd.Timestamp(active_rep_ts).normalize()
+    if df is None or df.empty:
+        return None
+
+    df_w = df.copy()
+    calc_yr, calc_me = (
+        _pkd_kkm_epi_year_week(df_w["Tarikh Daftar"])
+        if "Tarikh Daftar" in df_w.columns
+        else (pd.Series(dtype=float), pd.Series(dtype=float))
+    )
+
+    if "Epid Tahun (Tkh Daftar)" in df_w.columns:
+        ep_yr = pd.to_numeric(df_w["Epid Tahun (Tkh Daftar)"], errors="coerce").fillna(calc_yr)
+    else:
+        ep_yr = calc_yr
+
+    if "Epid Minggu (Tkh Daftar)" in df_w.columns:
+        raw_me = pd.to_numeric(df_w["Epid Minggu (Tkh Daftar)"], errors="coerce")
+        raw_me = raw_me.where(raw_me.between(1, 53), np.nan)
+        ep_me = raw_me.fillna(calc_me)
+    else:
+        ep_me = calc_me
+
+    df_w["_ep_yr"] = ep_yr
+    df_w["_ep_me"] = ep_me
+
+    rep_ep_yr_ser, rep_ep_me_ser = _pkd_kkm_epi_year_week(pd.Series([rep_ts]))
+    rep_kkm_yr = int(rep_ep_yr_ser.iloc[0]) if pd.notna(rep_ep_yr_ser.iloc[0]) else int(rep_ts.year)
+    rep_kkm_me = int(rep_ep_me_ser.iloc[0]) if pd.notna(rep_ep_me_ser.iloc[0]) else 1
+
+    if "Tarikh Daftar" in df_w.columns:
+        td_norm = pd.to_datetime(df_w["Tarikh Daftar"], errors="coerce").dt.normalize()
+        keep_mask = (td_norm.notna() & (td_norm <= rep_ts)) | (td_norm.isna() & (df_w["_ep_yr"] < rep_ts.year))
+        df_upto = df_w[keep_mask].copy()
+    else:
+        df_upto = df_w.copy()
+
+    df_upto = df_upto.dropna(subset=["_ep_yr", "_ep_me"]).copy()
+    if df_upto.empty:
+        return None
+
+    df_upto["_ep_yr"] = df_upto["_ep_yr"].astype(int)
+    df_upto["_ep_me"] = df_upto["_ep_me"].astype(int).clip(1, 53)
+
+    avail_yrs = sorted(df_upto["_ep_yr"].unique().tolist())
+    curr_yr = (
+        int(rep_ts.year)
+        if int(rep_ts.year) in avail_yrs
+        else (rep_kkm_yr if rep_kkm_yr in avail_yrs else avail_yrs[-1])
+    )
+
+    prior_yrs = [y for y in avail_yrs if y < curr_yr]
+    rolling_5 = [y for y in prior_yrs if (curr_yr - 5) <= y <= (curr_yr - 1)]
+    baseline_yrs = rolling_5 if len(rolling_5) >= 1 else prior_yrs[-5:]
+
+    me_index = list(range(1, 54))
+    grp_counts = df_upto.groupby(["_ep_yr", "_ep_me"]).size().to_dict()
+
+    matrix_dict = {"ME": me_index}
+    for y in avail_yrs:
+        col_vals = []
+        if y < curr_yr:
+            for m in me_index:
+                cnt = int(grp_counts.get((y, m), 0))
+                if m <= 52:
+                    col_vals.append(float(cnt))
+                else:
+                    col_vals.append(float(cnt) if cnt > 0 else np.nan)
+        else:
+            curr_mes_present = [m for (yy, m), c in grp_counts.items() if yy == curr_yr and c > 0]
+            max_me_curr = max(curr_mes_present) if curr_mes_present else 1
+            for m in me_index:
+                if m <= max_me_curr:
+                    col_vals.append(float(grp_counts.get((y, m), 0)))
+                else:
+                    col_vals.append(np.nan)
+        matrix_dict[y] = col_vals
+
+    df_matrix = pd.DataFrame(matrix_dict)
+
+    curr_col_ser = df_matrix[curr_yr].dropna()
+    max_me_data = int(df_matrix.loc[curr_col_ser.index[-1], "ME"]) if not curr_col_ser.empty else 1
+
+    days_in_rep_wk = ((rep_ts.dayofweek + 1) % 7) + 1
+    wk_sun_dt = rep_ts - pd.Timedelta(days=days_in_rep_wk - 1)
+    is_partial_latest = (
+        (days_in_rep_wk < 7)
+        and (curr_yr in {int(rep_ts.year), rep_kkm_yr})
+        and (max_me_data >= max(rep_kkm_me - 1, 1))
+    )
+    partial_date_span_str = f"{wk_sun_dt.strftime('%d/%m')}–{rep_ts.strftime('%d/%m/%Y')}"
+    partial_days_count = days_in_rep_wk
+
+    sub_latest_me = df_upto[(df_upto["_ep_yr"] == curr_yr) & (df_upto["_ep_me"] == max_me_data)]
+    if "Tarikh Daftar" in sub_latest_me.columns and sub_latest_me["Tarikh Daftar"].notna().any():
+        min_d_l = pd.to_datetime(sub_latest_me["Tarikh Daftar"], errors="coerce").min().normalize()
+        max_d_l = pd.to_datetime(sub_latest_me["Tarikh Daftar"], errors="coerce").max().normalize()
+        off_s = (min_d_l.dayofweek + 1) % 7
+        me_sun = min_d_l - pd.Timedelta(days=off_s)
+        me_sat = me_sun + pd.Timedelta(days=6)
+        if rep_ts < me_sat:
+            is_partial_latest = True
+            partial_days_count = max(int((min(rep_ts, max_d_l) - me_sun).days) + 1, 1)
+            partial_date_span_str = f"{me_sun.strftime('%d/%m')}–{min(rep_ts, max_d_l).strftime('%d/%m/%Y')}"
+        elif max_d_l >= me_sat:
+            is_partial_latest = False
+            partial_days_count = 7
+
+    last_completed_me = max(max_me_data - 1, 1) if (is_partial_latest and max_me_data > 1) else max_me_data
+
+    def _calc_base_stats(sub_mat):
+        if not baseline_yrs:
+            return None
+        arr = sub_mat[baseline_yrs].values.flatten()
+        arr = arr[~np.isnan(arr)]
+        if len(arr) == 0:
+            return None
+        tot = int(round(float(np.sum(arr))))
+        n_w = int(len(arr))
+        mean_ex = float(np.mean(arr))
+        mean_rd = _pkd_excel_round_int(mean_ex)
+        med_ex = float(np.median(arr))
+        med_rd = _pkd_excel_round_int(med_ex)
+        sd_ex = float(np.std(arr, ddof=1)) if n_w > 1 else 0.0
+        sd2_ex = 2.0 * sd_ex
+        alert_ex = mean_ex + sd_ex
+        alert_rd = _pkd_excel_round_int(alert_ex)
+        epid_ex = mean_ex + sd2_ex
+        epid_rd = _pkd_excel_round_int(epid_ex)
+        min_v = int(round(float(np.min(arr))))
+        max_v = int(round(float(np.max(arr))))
+        peak_lbl = f"{max_v}"
+        for byr in baseline_yrs:
+            s_by = sub_mat.set_index("ME")[byr].dropna()
+            if not s_by.empty and int(s_by.max()) == max_v:
+                peak_lbl = f"{max_v} ({byr} ME {int(s_by.idxmax()):02d})"
+                break
+        return {
+            "total_cases": tot,
+            "n_weeks": n_w,
+            "mean_exact": mean_ex,
+            "mean_round": mean_rd,
+            "median_exact": med_ex,
+            "median_round": med_rd,
+            "sd_exact": sd_ex,
+            "sd2_exact": sd2_ex,
+            "alert_exact": alert_ex,
+            "alert_round": alert_rd,
+            "epid_exact": epid_ex,
+            "epid_round": epid_rd,
+            "min_val": min_v,
+            "max_val": max_v,
+            "peak_label": peak_lbl,
+        }
+
+    stats_all_wks = _calc_base_stats(df_matrix.iloc[:53])
+    stats_52_wks = _calc_base_stats(df_matrix.iloc[:52])
+    active_base = stats_52_wks if (baseline_me_mode == "ME_1_52" and stats_52_wks is not None) else stats_all_wks
+
+    return {
+        "df_matrix": df_matrix,
+        "df_upto": df_upto,
+        "avail_yrs": avail_yrs,
+        "prior_yrs": prior_yrs,
+        "baseline_yrs": baseline_yrs,
+        "curr_yr": curr_yr,
+        "max_me_data": max_me_data,
+        "last_completed_me": last_completed_me,
+        "is_partial_latest": is_partial_latest,
+        "partial_days_count": partial_days_count,
+        "partial_date_span_str": partial_date_span_str,
+        "partial_me_cases": int(df_matrix.loc[df_matrix["ME"] == max_me_data, curr_yr].iloc[0]) if not curr_col_ser.empty else 0,
+        "stats_all_wks": stats_all_wks,
+        "stats_52_wks": stats_52_wks,
+        "active_base": active_base,
+    }
+
+
+def render_district_epid_alert_curve_section(df: pd.DataFrame, active_rep_ts: pd.Timestamp, data_ref_date: pd.Timestamp):
+    """Memaparkan Keluk Epidemik Mingguan Daerah, Garisan Amaran (Alert) & Garisan Wabak (Epid) di Workspace 1."""
+    st.markdown("---")
+    pre_info = compute_district_epid_thresholds(df, active_rep_ts, baseline_me_mode="ALL_ACTUAL")
+    if pre_info is None:
+        return
+
+    curr_yr = pre_info["curr_yr"]
+    prior_yrs = pre_info["prior_yrs"]
+    baseline_yrs = pre_info["baseline_yrs"]
+    is_partial = pre_info["is_partial_latest"]
+    max_me_data = pre_info["max_me_data"]
+    last_comp_me = pre_info["last_completed_me"]
+
+    base_span_txt = (
+        f"{baseline_yrs[0]}–{baseline_yrs[-1]}"
+        if len(baseline_yrs) >= 2
+        else (str(baseline_yrs[0]) if len(baseline_yrs) == 1 else "Tiada Sejarah")
+    )
+
+    st.subheader(
+        f"📈 Keluk Epidemik Mingguan Daerah, Garisan Amaran (Alert) & Wabak (Epid) — {curr_yr} vs Baseline ({base_span_txt})"
+    )
+    st.caption(
+        f"Memantau beban pendaftaran kes denggi mingguan daerah berbanding **Garisan Purata (Mean)**, **Garisan Amaran (Alert = Mean + 1 SD)**, "
+        f"dan **Garisan Wabak (Epid = Mean + 2 SD)** daripada data terkumpul 5 tahun terdahulu (**{base_span_txt}**). "
+        "Arahkan kursor atau klik mana-mana kad KPI/jalur info di bawah untuk melihat formula penuh & pengiraan tepat."
+    )
+
+    ctl_1, ctl_2, ctl_3, ctl_4 = st.columns([1.25, 1.05, 1.45, 1.25])
+    with ctl_1:
+        hide_partial_wk = st.toggle(
+            f"✂️ Fokus Minggu Lengkap (ME 1–{last_comp_me})"
+            if (is_partial and max_me_data > 1)
+            else "✂️ Fokus Minggu Lengkap Sahaja",
+            value=bool(is_partial and max_me_data > 1),
+            key=f"dw_ep_hide_partial_{curr_yr}_{max_me_data}_{is_partial}",
+            help=(
+                f"Aktif (Disyorkan): Menghentikan garisan utama {curr_yr} pada minggu lengkap terakhir (ME {last_comp_me}) "
+                f"supaya minggu semasa ME {max_me_data}* ({pre_info['partial_days_count']}/7 hari, {pre_info['partial_me_cases']} kes) "
+                "tidak menghasilkan kejatuhan palsu pada graf. Matikan untuk menyambung garisan hingga minggu semasa."
+            ),
+        )
+    with ctl_2:
+        show_med_zones = st.toggle(
+            "📏 Papar Median & Zon Ambang",
+            value=False,
+            key="dw_ep_show_median_zones",
+            help="Menambah garisan Median 5-Tahun serta lorekan latar belakang Zon Amaran (Jingga) dan Zon Wabak Epid (Merah) pada graf.",
+        )
+    with ctl_3:
+        default_overlay_yrs = prior_yrs[-2:] if len(prior_yrs) >= 2 else prior_yrs
+        selected_overlay_yrs = st.multiselect(
+            "📅 Tahun Perbandingan Pada Graf:",
+            options=prior_yrs,
+            default=default_overlay_yrs,
+            key=f"dw_ep_overlay_yrs_{curr_yr}_{len(prior_yrs)}",
+            help="Pilih mana-mana tahun sejarah (cth: 2024 & 2025) untuk ditindih bersama keluk tahun semasa.",
+        )
+    with ctl_4:
+        base_denom_lbl = st.selectbox(
+            "🧮 Penyebut Minggu Baseline 5-Thn:",
+            options=[
+                "Semua Minggu Sebenar (Termasuk ME 53)",
+                "ME 1–52 Sahaja (260 Minggu)",
+            ],
+            index=0,
+            key="dw_ep_base_denom_mode",
+            help="Piawai PKD menggunakan semua minggu epid sebenar dalam 5 tahun (termasuk ME 53 pada tahun 53-minggu seperti 2025 -> N=261).",
+        )
+
+    base_mode_code = "ME_1_52" if "ME 1–52" in base_denom_lbl else "ALL_ACTUAL"
+    info = (
+        pre_info
+        if base_mode_code == "ALL_ACTUAL"
+        else compute_district_epid_thresholds(df, active_rep_ts, baseline_me_mode="ME_1_52")
+    )
+    df_mat = info["df_matrix"]
+    ab = info["active_base"]
+    s_all = info["stats_all_wks"]
+    s_52 = info["stats_52_wks"]
+
+    plot_end_me = last_comp_me if (hide_partial_wk and is_partial and max_me_data > 1) else max_me_data
+    curr_eval_ser = df_mat.loc[df_mat["ME"] <= plot_end_me, ["ME", curr_yr]].dropna(subset=[curr_yr])
+    curr_all_ser = df_mat.loc[df_mat["ME"] <= max_me_data, ["ME", curr_yr]].dropna(subset=[curr_yr])
+
+    eval_vals = curr_eval_ser[curr_yr].values.astype(float)
+    ytd_all_tot = int(round(float(curr_all_ser[curr_yr].sum()))) if not curr_all_ser.empty else 0
+    eval_tot = int(round(float(np.sum(eval_vals)))) if len(eval_vals) > 0 else 0
+    eval_mean = float(np.mean(eval_vals)) if len(eval_vals) > 0 else 0.0
+    eval_med = float(np.median(eval_vals)) if len(eval_vals) > 0 else 0.0
+    eval_sd = float(np.std(eval_vals, ddof=1)) if len(eval_vals) > 1 else 0.0
+
+    if not curr_eval_ser.empty:
+        pk_idx = curr_eval_ser[curr_yr].idxmax()
+        pk_me = int(curr_eval_ser.loc[pk_idx, "ME"])
+        pk_val = int(curr_eval_ser.loc[pk_idx, curr_yr])
+        last_ev_me = int(curr_eval_ser["ME"].iloc[-1])
+        last_ev_val = int(curr_eval_ser[curr_yr].iloc[-1])
+    else:
+        pk_me, pk_val, last_ev_me, last_ev_val = 1, 0, 1, 0
+
+    eval_scope_lbl = (
+        f"ME 1–{plot_end_me} Lengkap"
+        if (hide_partial_wk and is_partial and max_me_data > 1)
+        else f"ME 1–{plot_end_me} YTD"
+    )
+
+    if is_partial and max_me_data > 1:
+        part_mode_txt = (
+            f"Garisan utama diplot sehingga **ME {last_comp_me}** (minggu lengkap terakhir); **ME {max_me_data}\\*** dipaparkan sebagai penanda berlian berongga (`◇`)."
+            if hide_partial_wk
+            else f"Garisan utama disambung termasuk minggu separa **ME {max_me_data}\\***."
+        )
+        st.caption(
+            f"ℹ️ **Nota Minggu Semasa Belum Lengkap (`ME {max_me_data}*`):** Merangkumi **{info['partial_days_count']}/7 hari** "
+            f"({info['partial_date_span_str']} = **{info['partial_me_cases']} kes**; Kumulatif penuh YTD = **{ytd_all_tot:,} kes**). {part_mode_txt}"
+        )
+
+    if ab is not None:
+        mean_ln = ab["mean_round"]
+        med_ln = ab["median_round"]
+        alert_ln = ab["alert_round"]
+        epid_ln = ab["epid_round"]
+
+        mes_ge_alert = [
+            int(r_m["ME"])
+            for _, r_m in curr_eval_ser.iterrows()
+            if int(r_m[curr_yr]) >= alert_ln
+        ]
+        mes_ge_epid = [
+            int(r_m["ME"])
+            for _, r_m in curr_eval_ser.iterrows()
+            if int(r_m[curr_yr]) >= epid_ln
+        ]
+
+        yr_brk_lines = []
+        for byr in baseline_yrs:
+            s_b = df_mat[byr].dropna() if base_mode_code == "ALL_ACTUAL" else df_mat.iloc[:52][byr].dropna()
+            yr_brk_lines.append(
+                f"• <b>{byr}:</b> {int(s_b.sum()):,} kes ({len(s_b)} ME, purata {s_b.mean():.2f}/mgu)"
+            )
+        yr_brk_html = "<br>".join(yr_brk_lines)
+
+        comp_261_260_html = ""
+        if s_all is not None and s_52 is not None:
+            comp_261_260_html = (
+                f"<br><b>Semakan Sensitiviti ({s_all['n_weeks']} Mgu vs {s_52['n_weeks']} Mgu ME 1–52):</b><br>"
+                f"Semua Minggu = {s_all['mean_exact']:.2f} / Alert {s_all['alert_exact']:.2f} (→{s_all['alert_round']}) / Epid {s_all['epid_exact']:.2f} (→{s_all['epid_round']})<br>"
+                f"ME 1–52 Sahaja = {s_52['mean_exact']:.2f} / Alert {s_52['alert_exact']:.2f} (→{s_52['alert_round']}) / Epid {s_52['epid_exact']:.2f} (→{s_52['epid_round']})"
+            )
+
+        ak1, ak2, ak3, ak4 = st.columns(4)
+        with ak1:
+            st.markdown(
+                build_glass_kpi_html(
+                    label=f"Garisan Purata / Mean ({base_span_txt})",
+                    value_str=f"{mean_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['mean_exact']:.2f}</b> • Median: <b>{med_ln}</b> • N = <b>{ab['n_weeks']} ME</b>",
+                    tooltip_title=f"📏 Garisan Purata Mingguan / Mean Line ({base_span_txt})",
+                    relevance_html="Aras asas endemik mingguan daerah yang dikira dengan menggabungkan kesemua minggu epid sebenar merentas 5 tahun lengkap terdahulu ke dalam satu sampel rujukan.",
+                    formula_html="Mean (x̄) = ΣKes<sub>5-Tahun</sub> ÷ N<sub>Minggu</sub>  |  Excel: =ROUND(AVERAGE(B2:F54), 0)",
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}):</b><br>"
+                        f"{ab['total_cases']:,} jumlah kes ÷ {ab['n_weeks']} minggu = <b>{ab['mean_exact']:.4f}</b> → Dibundarkan = <b>{mean_ln} kes/minggu</b> "
+                        f"(Median = <b>{ab['median_exact']:.1f}</b>; Julat: {ab['min_val']} – {ab['peak_label']}).<br>"
+                        f"<b>Pecahan Tahunan Baseline:</b><br>{yr_brk_html}"
+                    ),
+                    accent_color="#475569",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak2:
+            st.markdown(
+                build_glass_kpi_html(
+                    label="Garisan Amaran / Alert (+1 SD)",
+                    value_str=f"{alert_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['alert_exact']:.2f}</b> ({ab['mean_exact']:.2f} + {ab['sd_exact']:.2f})",
+                    tooltip_title="🟠 Garisan Amaran / Alert Level (Mean + 1 SD)",
+                    relevance_html="Ambang amaran awal daerah. Apabila kes mingguan mencapai atau melepasi paras ini, aktiviti survelan vektor, pemeriksaan pembiakan (PTP/S&D), dan larvisid perlu dipertingkatkan segera sebelum tercetusnya gelombang wabak.",
+                    formula_html=(
+                        "1 SD (s) = √[ Σ(x<sub>i</sub> − x̄)² ÷ (N − 1) ]  [=STDEV()]<br>"
+                        "Alert = ROUND(Mean + 1 SD, 0)"
+                    ),
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}, N={ab['n_weeks']}):</b><br>"
+                        f"Purata (x̄) = <b>{ab['mean_exact']:.4f}</b> | Sisihan Piawai Sampel (1 SD) = <b>{ab['sd_exact']:.4f}</b><br>"
+                        f"Alert Tepat = {ab['mean_exact']:.4f} + {ab['sd_exact']:.4f} = <b>{ab['alert_exact']:.4f}</b> → Dibundarkan = <b>{alert_ln} kes/minggu</b>."
+                        f"{comp_261_260_html}"
+                    ),
+                    accent_color="#d97706",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak3:
+            st.markdown(
+                build_glass_kpi_html(
+                    label="Garisan Wabak / Epid (+2 SD)",
+                    value_str=f"{epid_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['epid_exact']:.2f}</b> ({ab['mean_exact']:.2f} + {ab['sd2_exact']:.2f})",
+                    tooltip_title="🔴 Garisan Wabak / Epid Level (Mean + 2 SD)",
+                    relevance_html="Ambang epidemik daerah (~persentil ke-97.5 taburan normal). Kes mingguan pada atau melebihi garisan merah ini menandakan lonjakan luar biasa peringkat daerah yang memerlukan mobilisasi Bilik Gerakan dan operasi kawalan bersepadu (PKD + PBT/DBKL).",
+                    formula_html="2 SD = 2 × STDEV(5-Tahun)  |  Epid = ROUND(Mean + 2 SD, 0)",
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}, N={ab['n_weeks']}):</b><br>"
+                        f"Purata (x̄) = <b>{ab['mean_exact']:.4f}</b> | 2 × SD = 2 × {ab['sd_exact']:.4f} = <b>{ab['sd2_exact']:.4f}</b><br>"
+                        f"Epid Tepat = {ab['mean_exact']:.4f} + {ab['sd2_exact']:.4f} = <b>{ab['epid_exact']:.4f}</b> → Dibundarkan = <b>{epid_ln} kes/minggu</b>."
+                        f"{comp_261_260_html}"
+                    ),
+                    accent_color="#dc2626",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak4:
+            if last_ev_val >= epid_ln:
+                cur_zone_col = "#dc2626"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (ZON EPID ≥{epid_ln})"
+            elif last_ev_val >= alert_ln:
+                cur_zone_col = "#d97706"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (ZON ALERT ≥{alert_ln})"
+            else:
+                cur_zone_col = "#059669"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (Di Bawah Alert)"
+
+            al_list_str = ", ".join(f"ME{m:02d}" for m in mes_ge_alert) if mes_ge_alert else "Tiada"
+            ep_list_str = ", ".join(f"ME{m:02d}" for m in mes_ge_epid) if mes_ge_epid else "Tiada"
+
+            st.markdown(
+                build_glass_kpi_html(
+                    label=f"Minggu Melepasi Ambang ({curr_yr})",
+                    value_str=f"{len(mes_ge_alert)} Mgu ≥ Alert",
+                    sub_str=f"≥ Epid ({epid_ln}): <b>{len(mes_ge_epid)} mgu</b> • {cur_zone_txt}",
+                    tooltip_title=f"📊 Audit Prestasi Mingguan {curr_yr} ({eval_scope_lbl})",
+                    relevance_html="Mengira kekerapan minggu epid tahun semasa yang mencecah atau melepasi Garisan Amaran (Alert) dan Garisan Wabak (Epid), menggunakan kriteria inklusif (≥) selaras dengan formula COUNTIF PKD.",
+                    formula_html=f"Minggu ≥ Alert: COUNTIF(Kes, ">={alert_ln}")  |  Minggu ≥ Epid: COUNTIF(Kes, ">={epid_ln}")",
+                    current_calc_html=(
+                        f"<b>Ringkasan {curr_yr} ({eval_scope_lbl}):</b><br>"
+                        f"• Kumulatif = <b>{eval_tot:,} kes</b> (YTD penuh: <b>{ytd_all_tot:,} kes</b>) | Purata = <b>{eval_mean:.2f}/mgu</b> | Median = <b>{eval_med:.1f}</b> | SD = <b>{eval_sd:.2f}</b><br>"
+                        f"• Puncak = <b>{pk_val} kes (ME {pk_me:02d})</b> | Minggu Terkini Dinilai = <b>{cur_zone_txt}</b><br>"
+                        f"• <b>Senarai Minggu ≥ Alert ({len(mes_ge_alert)}):</b> {al_list_str}<br>"
+                        f"• <b>Senarai Minggu ≥ Epid ({len(mes_ge_epid)}):</b> {ep_list_str}"
+                    ),
+                    accent_color=cur_zone_col,
+                ),
+                unsafe_allow_html=True,
+            )
+    else:
+        mean_ln = med_ln = alert_ln = epid_ln = None
+        mes_ge_alert, mes_ge_epid = [], []
+        st.info(
+            "ℹ️ Tiada tahun sejarah terdahulu ditemui dalam dataset semasa untuk mengira ambang 5-Tahun (Mean / Alert / Epid). "
+            "Pastikan `data_sejarah.xlsx` berada dalam repositori atau muat naik fail sejarah bersama fail harian."
+        )
+
+    if ab is not None:
+        st.markdown(
+            build_graph_info_strip_html(
+                strip_title=f"📈 Keluk Epidemik Mingguan PKD ({curr_yr} vs {', '.join(str(y) for y in selected_overlay_yrs) if selected_overlay_yrs else 'Ambang 5-Tahun'}) — Baseline {base_span_txt}",
+                tooltip_title="📐 Cara Membaca Graf & Metodologi Garisan Alert / Epid",
+                relevance_html=(
+                    "1. <b>Garisan Mendatar (Mean, Alert & Epid):</b> Dikira daripada taburan kes mingguan terkumpul selama 5 tahun lengkap terdahulu "
+                    f"(<b>{base_span_txt}</b>, N = <b>{ab['n_weeks']} minggu</b>), memberikan penanda aras tetap sepanjang ME 1 hingga ME 53.<br>"
+                    "2. <b>Titik Warna Pada Garisan Tahun Semasa:</b> Titik bertukar <span style='color:#fca5a5;font-weight:700;'>Merah (≥ Epid)</span>, "
+                    "<span style='color:#fde68a;font-weight:700;'>Jingga (≥ Alert)</span>, atau <span style='color:#93c5fd;font-weight:700;'>Biru Tua (< Alert)</span> secara automatik.<br>"
+                    "3. <b>Kawalan Minggu Separa:</b> Minggu epid semasa yang belum genap 7 hari (Ahad–Sabtu) dikecualikan secara lalai daripada garisan utama supaya graf tidak kelihatan menjunam secara palsu."
+                ),
+                formula_html=(
+                    f"Mean = ROUND({ab['mean_exact']:.2f}, 0) = {mean_ln}  |  "
+                    f"Alert = ROUND({ab['mean_exact']:.2f} + {ab['sd_exact']:.2f}, 0) = {alert_ln}  |  "
+                    f"Epid = ROUND({ab['mean_exact']:.2f} + 2×{ab['sd_exact']:.2f}, 0) = {epid_ln}"
+                ),
+                current_calc_html=(
+                    f"<b>Status {curr_yr} ({eval_scope_lbl}):</b> Purata mingguan <b>{eval_mean:.2f} kes/mgu</b> berbanding garisan Mean <b>{mean_ln}</b> "
+                    f"dan Alert <b>{alert_ln}</b>; puncak pada <b>ME {pk_me:02d} ({pk_val} kes)</b>."
+                ),
+            ),
+            unsafe_allow_html=True,
+        )
+
+    fig_dist = go.Figure()
+    x_me = df_mat["ME"].tolist()
+
+    y_max_candidates = [float(curr_all_ser[curr_yr].max()) if not curr_all_ser.empty else 10.0]
+    for oy in selected_overlay_yrs:
+        if oy in df_mat.columns and df_mat[oy].notna().any():
+            y_max_candidates.append(float(df_mat[oy].max()))
+    if epid_ln is not None:
+        y_max_candidates.append(float(epid_ln) * 1.15)
+    y_upper_bound = max(y_max_candidates) * 1.12
+
+    if show_med_zones and ab is not None:
+        fig_dist.add_hrect(
+            y0=alert_ln,
+            y1=epid_ln,
+            fillcolor="rgba(237, 125, 49, 0.08)",
+            line_width=0,
+            layer="below",
+        )
+        fig_dist.add_hrect(
+            y0=epid_ln,
+            y1=max(y_upper_bound, epid_ln + 15),
+            fillcolor="rgba(192, 0, 0, 0.07)",
+            line_width=0,
+            layer="below",
+        )
+
+    hist_palette_extra = ["#94A3B8", "#A855F7", "#06B6D4", "#F43F5E", "#64748B", "#14B8A6"]
+    for idx_oy, oy in enumerate(sorted(selected_overlay_yrs)):
+        if oy not in df_mat.columns:
+            continue
+        if oy == curr_yr - 2:
+            c_oy, w_oy = "#8FAADC", 1.9
+        elif oy == curr_yr - 1:
+            c_oy, w_oy = "#70AD47", 2.3
+        else:
+            c_oy, w_oy = hist_palette_extra[idx_oy % len(hist_palette_extra)], 1.6
+
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=df_mat[oy],
+                mode="lines",
+                name=str(oy),
+                connectgaps=False,
+                line=dict(color=c_oy, width=w_oy),
+                hovertemplate=f"<b>ME %{{x:02d}} ({oy}):</b> %{{y:.0f}} kes<extra></extra>",
+            )
+        )
+
+    if ab is not None:
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[mean_ln] * len(x_me),
+                mode="lines",
+                name=f"MEAN ({mean_ln})",
+                line=dict(color="#7F7F7F", width=2.0, dash="dot"),
+                hovertemplate=f"<b>Garisan Purata / MEAN ({base_span_txt}):</b> {mean_ln} kes (Tepat: {ab['mean_exact']:.2f})<extra></extra>",
+            )
+        )
+        if show_med_zones:
+            fig_dist.add_trace(
+                go.Scatter(
+                    x=x_me,
+                    y=[med_ln] * len(x_me),
+                    mode="lines",
+                    name=f"MEDIAN ({med_ln})",
+                    line=dict(color="#6366F1", width=1.8, dash="dashdot"),
+                    hovertemplate=f"<b>Garisan Median ({base_span_txt}):</b> {med_ln} kes (Tepat: {ab['median_exact']:.1f})<extra></extra>",
+                )
+            )
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[alert_ln] * len(x_me),
+                mode="lines",
+                name=f"ALERT LEVEL ({alert_ln})",
+                line=dict(color="#ED7D31", width=2.4, dash="dash"),
+                hovertemplate=f"<b>ALERT LEVEL (Mean + 1 SD):</b> {alert_ln} kes (Tepat: {ab['alert_exact']:.2f})<extra></extra>",
+            )
+        )
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[epid_ln] * len(x_me),
+                mode="lines",
+                name=f"EPID LEVEL ({epid_ln})",
+                line=dict(color="#C00000", width=2.6, dash="solid"),
+                hovertemplate=f"<b>EPID LEVEL (Mean + 2 SD):</b> {epid_ln} kes (Tepat: {ab['epid_exact']:.2f})<extra></extra>",
+            )
+        )
+
+    y_curr_plot = [
+        (df_mat.loc[idx_r, curr_yr] if int(df_mat.loc[idx_r, "ME"]) <= plot_end_me else np.nan)
+        for idx_r in df_mat.index
+    ]
+    pt_colors = []
+    pt_sizes = []
+    curr_hover_notes = []
+    for me_v, val_c in zip(x_me, y_curr_plot):
+        if pd.isna(val_c):
+            pt_colors.append("#1F4E78")
+            pt_sizes.append(6)
+            curr_hover_notes.append("")
+        else:
+            vc_int = int(round(val_c))
+            if ab is not None:
+                diff_m = vc_int - mean_ln
+                if vc_int >= epid_ln:
+                    pt_colors.append("#C00000")
+                    pt_sizes.append(8.5)
+                    z_lbl = f"🚨 MELEPASI EPID (+{vc_int - epid_ln} dari Epid {epid_ln}; {diff_m:+d} vs Mean)"
+                elif vc_int >= alert_ln:
+                    pt_colors.append("#ED7D31")
+                    pt_sizes.append(7.5)
+                    z_lbl = f"⚠️ ZON ALERT (+{vc_int - alert_ln} dari Alert {alert_ln}; {diff_m:+d} vs Mean)"
+                else:
+                    pt_colors.append("#1F4E78")
+                    pt_sizes.append(6.0)
+                    z_lbl = f"🟢 Di Bawah Alert ({vc_int - alert_ln} di bawah Alert {alert_ln}; {diff_m:+d} vs Mean)"
+            else:
+                pt_colors.append("#1F4E78")
+                pt_sizes.append(6.5)
+                z_lbl = f"Minggu Epid {me_v:02d}"
+            curr_hover_notes.append(z_lbl)
+
+    fig_dist.add_trace(
+        go.Scatter(
+            x=x_me,
+            y=y_curr_plot,
+            mode="lines+markers",
+            name=f"{curr_yr} (ME 1–{plot_end_me})",
+            connectgaps=False,
+            line=dict(color="#1F4E78", width=3.3),
+            marker=dict(
+                color=pt_colors,
+                size=pt_sizes,
+                line=dict(color="#ffffff", width=1.2),
+            ),
+            customdata=curr_hover_notes,
+            hovertemplate=(
+                f"<b>ME %{{x:02d}} ({curr_yr}): %{{y:.0f}} Kes</b><br>"
+                "%{customdata}<extra></extra>"
+            ),
+        )
+    )
+
+    if hide_partial_wk and is_partial and max_me_data > plot_end_me:
+        fig_dist.add_trace(
+            go.Scatter(
+                x=[max_me_data],
+                y=[info["partial_me_cases"]],
+                mode="markers",
+                name=f"ME {max_me_data}* (Separa {info['partial_days_count']}/7h)",
+                marker=dict(
+                    symbol="diamond-open",
+                    size=10,
+                    color="#1F4E78",
+                    line=dict(width=2.2, color="#1F4E78"),
+                ),
+                hovertemplate=(
+                    f"<b>ME {max_me_data:02d}* ({curr_yr} — Minggu Semasa Belum Lengkap): {info['partial_me_cases']} Kes</b><br>"
+                    f"Liputan tarikh: {info['partial_date_span_str']} ({info['partial_days_count']}/7 hari)<extra></extra>"
+                ),
+            )
+        )
+
+    fig_dist.update_xaxes(
+        title="Minggu Epidemiologi (ME 1 – ME 53)",
+        tickmode="array",
+        tickvals=list(range(1, 54, 2)),
+        ticktext=[str(m) for m in range(1, 54, 2)],
+        range=[0.5, 53.5],
+        gridcolor="rgba(203, 213, 225, 0.45)",
+    )
+    fig_dist.update_yaxes(
+        title="Kes Denggi Berdaftar Mingguan",
+        rangemode="tozero",
+        gridcolor="rgba(203, 213, 225, 0.45)",
+    )
+    fig_dist.update_layout(
+        height=430,
+        margin=dict(t=26, b=16, l=12, r=14),
+        hovermode="x unified",
+        paper_bgcolor="rgba(255,255,255,0.86)",
+        plot_bgcolor="rgba(255,255,255,0.65)",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0,
+            font=dict(size=11.5),
+        ),
+    )
+    st.plotly_chart(
+        fig_dist,
+        use_container_width=True,
+        key=f"dw_dist_epid_alert_chart_{curr_yr}_{plot_end_me}_{base_mode_code}_{show_med_zones}",
+    )
+
+    if ab is not None and len(eval_vals) > 0:
+        recent_4 = eval_vals[-4:] if len(eval_vals) >= 4 else eval_vals
+        prev_4 = eval_vals[-8:-4] if len(eval_vals) >= 8 else eval_vals[: max(len(eval_vals) - 4, 1)]
+        r4_mean = float(np.mean(recent_4))
+        p4_mean = float(np.mean(prev_4)) if len(prev_4) > 0 else r4_mean
+        arah_4m = (
+            "menurun"
+            if r4_mean < p4_mean - 1.0
+            else ("meningkat" if r4_mean > p4_mean + 1.0 else "stabil/mendatar")
+        )
+        st.markdown(
+            render_ai_conclusion_box(
+                f"Rumusan Epidemiologi Keluk Daerah {curr_yr} ({eval_scope_lbl})",
+                f"Berdasarkan baseline 5 tahun <b>{base_span_txt}</b> (<b>N = {ab['n_weeks']} minggu</b>; Mean = <b>{mean_ln}</b>, "
+                f"Alert = <b>{alert_ln}</b>, Epid = <b>{epid_ln}</b>), beban mingguan <b>{curr_yr}</b> mencatatkan purata "
+                f"<b>{eval_mean:.2f} kes/minggu</b> dengan kemuncak pada <b>ME {pk_me:02d} ({pk_val} kes)</b>. "
+                f"Sebanyak <b>{len(mes_ge_alert)} minggu</b> mencecah/melepasi Garisan Amaran (≥{alert_ln} kes) termasuk "
+                f"<b>{len(mes_ge_epid)} minggu</b> yang melepasi Garisan Wabak Epid (≥{epid_ln} kes). "
+                f"Purata 4 minggu lengkap terkini bergerak <b>{arah_4m} ({r4_mean:.1f} vs {p4_mean:.1f} kes/mgu)</b>, "
+                f"dengan bacaan minggu lengkap terakhir pada <b>ME {last_ev_me:02d} = {last_ev_val} kes</b>.",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    with st.expander(
+        f"📊 Jadual Audit Formula Baseline ({base_span_txt}), Ringkasan Tahunan & Top 10 Lokaliti ({curr_yr})",
+        expanded=False,
+    ):
+        au_c1, au_c2 = st.columns([1.35, 1.0])
+        with au_c1:
+            if s_all is not None and s_52 is not None:
+                st.markdown("**1️⃣ Jadual Audit Parameter & Formula Baseline 5-Tahun (Perbandingan Semua Minggu vs ME 1–52):**")
+                df_form_audit = pd.DataFrame(
+                    [
+                        {
+                            "Parameter Baseline": f"Jumlah Kes Berdaftar ({base_span_txt})",
+                            "Formula Rujukan Excel": "=SUM(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['total_cases']:,}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['total_cases']:,}",
+                        },
+                        {
+                            "Parameter Baseline": "Bilangan Minggu Epidemiologi (N)",
+                            "Formula Rujukan Excel": "=COUNT(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": str(s_all["n_weeks"]),
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": str(s_52["n_weeks"]),
+                        },
+                        {
+                            "Parameter Baseline": "Purata Mingguan / Mean (Tepat → Bundar)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE(B2:F54), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['mean_exact']:.2f} → {s_all['mean_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['mean_exact']:.2f} → {s_52['mean_round']}",
+                        },
+                        {
+                            "Parameter Baseline": "Median Kes Mingguan",
+                            "Formula Rujukan Excel": "=MEDIAN(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['median_exact']:.1f}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['median_exact']:.1f}",
+                        },
+                        {
+                            "Parameter Baseline": "Sisihan Piawai Sampel (1 SD / 2 SD)",
+                            "Formula Rujukan Excel": "=STDEV(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['sd_exact']:.2f} / {s_all['sd2_exact']:.2f}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['sd_exact']:.2f} / {s_52['sd2_exact']:.2f}",
+                        },
+                        {
+                            "Parameter Baseline": "GARISAN AMARAN / ALERT (Mean + 1 SD)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE()+STDEV(), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['alert_exact']:.2f} → {s_all['alert_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['alert_exact']:.2f} → {s_52['alert_round']}",
+                        },
+                        {
+                            "Parameter Baseline": "GARISAN WABAK / EPID (Mean + 2 SD)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE()+2*STDEV(), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['epid_exact']:.2f} → {s_all['epid_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['epid_exact']:.2f} → {s_52['epid_round']}",
+                        },
+                    ]
+                )
+                st.markdown(df_to_styled_html_table(df_form_audit), unsafe_allow_html=True)
+                st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+
+            st.markdown(f"**2️⃣ Ringkasan Statistik Tahunan Multi-Tahun (Kumulatif Setara ME 1–{last_comp_me}):**")
+            yr_sum_rows = []
+            for y_it in info["avail_yrs"]:
+                if y_it < curr_yr:
+                    s_y = df_mat[y_it].dropna()
+                    s_same = df_mat.loc[df_mat["ME"] <= last_comp_me, y_it].dropna()
+                    pk_m_y = int(df_mat.loc[s_y.idxmax(), "ME"]) if not s_y.empty else 1
+                    yr_sum_rows.append(
+                        {
+                            "Tahun": str(y_it),
+                            "Minggu Epid": int(len(s_y)),
+                            "Jumlah Kes": int(round(float(s_y.sum()))),
+                            f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_same.sum()))),
+                            "Purata": round(float(s_y.mean()), 2) if len(s_y) > 0 else 0.0,
+                            "Median": round(float(s_y.median()), 1) if len(s_y) > 0 else 0.0,
+                            "SD": round(float(s_y.std(ddof=1)), 2) if len(s_y) > 1 else 0.0,
+                            "Minggu Puncak": f"{int(s_y.max())} (ME {pk_m_y:02d})" if not s_y.empty else "-",
+                        }
+                    )
+                else:
+                    s_comp = df_mat.loc[df_mat["ME"] <= last_comp_me, curr_yr].dropna()
+                    if not s_comp.empty:
+                        pk_mc = int(df_mat.loc[s_comp.idxmax(), "ME"])
+                        yr_sum_rows.append(
+                            {
+                                "Tahun": f"{curr_yr} (ME 1–{last_comp_me} Lengkap)" if is_partial else f"{curr_yr} (ME 1–{last_comp_me})",
+                                "Minggu Epid": int(len(s_comp)),
+                                "Jumlah Kes": int(round(float(s_comp.sum()))),
+                                f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_comp.sum()))),
+                                "Purata": round(float(s_comp.mean()), 2),
+                                "Median": round(float(s_comp.median()), 1),
+                                "SD": round(float(s_comp.std(ddof=1)), 2) if len(s_comp) > 1 else 0.0,
+                                "Minggu Puncak": f"{int(s_comp.max())} (ME {pk_mc:02d})",
+                            }
+                        )
+                    if is_partial and max_me_data > last_comp_me:
+                        s_ytd = df_mat.loc[df_mat["ME"] <= max_me_data, curr_yr].dropna()
+                        pk_my = int(df_mat.loc[s_ytd.idxmax(), "ME"])
+                        yr_sum_rows.append(
+                            {
+                                "Tahun": f"{curr_yr} (ME 1–{max_me_data}* YTD)",
+                                "Minggu Epid": int(len(s_ytd)),
+                                "Jumlah Kes": int(round(float(s_ytd.sum()))),
+                                f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_comp.sum()))) if not s_comp.empty else 0,
+                                "Purata": round(float(s_ytd.mean()), 2),
+                                "Median": round(float(s_ytd.median()), 1),
+                                "SD": round(float(s_ytd.std(ddof=1)), 2) if len(s_ytd) > 1 else 0.0,
+                                "Minggu Puncak": f"{int(s_ytd.max())} (ME {pk_my:02d})",
+                            }
+                        )
+            st.markdown(df_to_styled_html_table(pd.DataFrame(yr_sum_rows)), unsafe_allow_html=True)
+
+        with au_c2:
+            st.markdown(f"**3️⃣ Top 10 Lokaliti Beban Kes Tertinggi ({curr_yr} YTD, N = {ytd_all_tot:,}):**")
+            df_curr_cases = info["df_upto"][info["df_upto"]["_ep_yr"] == curr_yr].copy()
+            if not df_curr_cases.empty and "Lokaliti (Alamat Semasa)" in df_curr_cases.columns:
+                parl_col = "Mukim/Zon (Alamat Semasa)" if "Mukim/Zon (Alamat Semasa)" in df_curr_cases.columns else None
+                top_lok_grp = (
+                    df_curr_cases.groupby("Lokaliti (Alamat Semasa)")
+                    .agg(
+                        Kes=("_ep_me", "size"),
+                        Parlimen=(
+                            (parl_col, lambda s: format_parlimen(s.dropna().iloc[0]) if not s.dropna().empty else "-")
+                            if parl_col
+                            else ("_ep_me", lambda _: "-")
+                        ),
+                    )
+                    .sort_values("Kes", ascending=False)
+                    .head(10)
+                    .reset_index()
+                )
+                top10_disp = pd.DataFrame(
+                    {
+                        "#": range(1, len(top_lok_grp) + 1),
+                        "Lokaliti": top_lok_grp["Lokaliti (Alamat Semasa)"].apply(clean_locality_display),
+                        "Parlimen": top_lok_grp["Parlimen"],
+                        f"Kes {curr_yr}": top_lok_grp["Kes"].astype(int),
+                        "% Daerah": (top_lok_grp["Kes"] / max(ytd_all_tot, 1) * 100.0).map(lambda v: f"{v:.1f}%"),
+                    }
+                )
+                st.markdown(df_to_styled_html_table(top10_disp), unsafe_allow_html=True)
+            else:
+                st.info("Tiada maklumat lokaliti tahun semasa.")
+
+            st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+            df_export_mat = df_mat.copy()
+            if ab is not None:
+                df_export_mat["MEAN"] = mean_ln
+                df_export_mat["MEDIAN"] = med_ln
+                df_export_mat["ALERT_LEVEL"] = alert_ln
+                df_export_mat["EPID_LEVEL"] = epid_ln
+            csv_mat_bytes = df_export_mat.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="📥 Muat Turun Jadual Matriks ME 1–53 & Garisan Alert/Epid (.CSV)",
+                data=csv_mat_bytes,
+                file_name=f"Keluk_Epidemik_Alert_Epid_PKD_{curr_yr}.csv",
+                mime="text/csv",
+                key=f"dl_dw_epid_alert_csv_{curr_yr}",
+                use_container_width=True,
+            )
 '''
 
 
 def _apply_surveillance_2027_rollover_patches(src: str) -> str:
     """Menjadikan SurveillanceWatch bebas tahun statik (2025/2026) untuk peralihan lancar ke 2027 dan seterusnya."""
-    # 0. Asingkan nama fail arkib supaya data_sejarah*.xlsx hanya dibaca oleh DengueWatch
     src = src.replace(
         '        "data_sejarah.csv",\n        "data_sejarah.xlsx",\n        "data_sejarah.xls",\n        "historical_data.csv",\n        "historical_data.xlsx",',
         '        "survelan_sejarah.csv",\n        "survelan_sejarah.xlsx",\n        "survelan_sejarah.xls",',
         1,
     )
 
-    # 1. Elakkan data_sejarah milik DengueWatch dianggap sebagai ENOTIS aktif
     old_repo_branch = (
         '                if parsed["kind"] == "enotis":\n'
         '                    enotis_list.append(parsed["df"])\n'
@@ -1151,14 +2023,12 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
     if old_repo_branch in src:
         src = src.replace(old_repo_branch, new_repo_branch, 1)
 
-    # 2. Kekalkan SurveillanceWatch dalam Mod Sedia (Standby) sehingga fail Survelan dimasukkan
     src = src.replace(
         "if uploaded_files or base_enotis or base_local:",
         "if uploaded_files:",
         1,
     )
 
-    # 3. Suntik pembantu inferens tahun dinamik (_pkd_infer_wb_year) untuk baris tanpa tarikh & IC MyKad
     helper_yr = (
         'def _pkd_infer_wb_year(dt_ser, src_nm=""):\n'
         '    try:\n'
@@ -1181,7 +2051,6 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
             1,
         )
 
-    # 4. Gantikan .fillna(2026) dalam parse_local_cdc_workbook dengan inferens tahun buku kerja aktif
     src = src.replace(
         "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(2026)",
         "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(_pkd_infer_wb_year(tkh_in.fillna(tkh_ac).fillna(tkh_on), source_name))",
@@ -1195,7 +2064,6 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
         '"Epid_Tahun": t_kej.fillna(t_tamat).dt.year.fillna(_pkd_infer_wb_year(t_kej.fillna(t_tamat), source_name)).astype(int).values,',
     )
 
-    # 5. Kemas kini pengiraan umur No. KP (MyKad) dalam Reten Sentinel Virologi supaya menyokong kelahiran 2027+
     old_ic_block = (
         '            ages, agrps, gends = [], [], []\n'
         '            for ic_n, raw_k in zip(df_p["IC_Norm"], df_p["No_KP"]):\n'
@@ -1218,7 +2086,6 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
     )
     src = src.replace(old_ic_block, new_ic_block, 1)
 
-    # 6. Pengesanan helaian tahun dinamik bagi Reten Sentinel Klinikal ILI & AGE JKWPKL&P (2026/2025 -> 2027/2026 -> 2028/2027)
     old_kl_top = (
         '    sh_2026 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" in k_up and "KUALA LUMPUR" in k_up), None)\n'
         '    sh_2025 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" not in k_up and "KUALA LUMPUR" in k_up), None)\n'
@@ -1258,11 +2125,9 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
         1,
     )
 
-    # 7. Segarkan versi cache dalaman supaya perubahan tahun terus berkuat kuasa
     src = src.replace('_v="v2_sentinel_2026"', '_v="v4_sentinel_2027_ready"', 1)
     src = src.replace('_cache_v="v9_tamat_due_28nov"', '_cache_v="v11_2027_rollover_ready"', 1)
 
-    # 8. Jadikan tajuk UI, lajur jadual POA & rujukan ambang sejarah bebas daripada tahun statik 2025/2026
     ui_swaps = [
         ("Indikator POA CDC 2026", "Indikator POA CDC"),
         ("Indikator POA Survelan 2026", "Indikator POA Survelan"),
@@ -1289,13 +2154,13 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
 
 
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v5_2027_future_proof"):
-    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan sokongan peralihan tahun 2027+ automatik."""
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v6_epid_alert_curve_ws1"):
+    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan Keluk Alert/Epid Daerah & sokongan 2027+."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
 
     if os.path.basename(filepath) == DENGUE_FILE_PATH:
-        # 1. Gantikan pemuat sejarah & penggabung data: sokong multi-sheet Excel + multi-fail tahunan (data_sejarah_2026.csv, dsb.)
+        # 1. Suntik enjin sejarah multi-fail, kalendar Epid KKM (Ahad–Sabtu) & Keluk Alert/Epid 5-Tahun
         pat_hist = re.compile(
             r"(?:@st\.cache_data[^\n]*\n)?def read_raw_bytes\(raw_bytes,\s*file_name\):.*?(?=\ndef parse_address\(address\):)",
             re.DOTALL,
@@ -1303,7 +2168,19 @@ def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v5
         if pat_hist.search(src):
             src = pat_hist.sub(lambda _: DENGUE_HIST_PATCH_BLOCK, src, count=1)
 
-        # 2. Pastikan slider julat tahun berkembang secara automatik (cth: 2021–2027) & labelnya dinamik
+        # 2. Paparkan Keluk Epidemik Daerah, Garisan Alert & Epid di Workspace 1 (tepat di bawah jadual STATUS WABAK)
+        pat_gps_hook = re.compile(
+            r"(^                # --- PETA INTERAKTIF KLUSTER & HOTSPOT GPS MALAYSIA[^\n]*\n)",
+            re.MULTILINE,
+        )
+        if pat_gps_hook.search(src) and "render_district_epid_alert_curve_section(" not in src:
+            src = pat_gps_hook.sub(
+                r"                render_district_epid_alert_curve_section(df, active_rep_ts, data_ref_date)\n\n\1",
+                src,
+                count=1,
+            )
+
+        # 3. Pastikan slider julat tahun berkembang secara automatik (cth: 2021–2027) & labelnya dinamik
         old_slider = (
             '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
             '                                if yr_state_key not in st.session_state:\n'
