@@ -2746,7 +2746,6 @@ st.markdown(
 )
 st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
 
-
 # =========================================================
 # KOMPONEN UI: SENARAI SEMAK 5-SLOT & BAR NAVIGASI ATAS
 # =========================================================
