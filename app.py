@@ -1565,7 +1565,7 @@ def render_district_epid_alert_curve_section(df: pd.DataFrame, active_rep_ts: pd
                     sub_str=f"≥ Epid ({epid_ln}): <b>{len(mes_ge_epid)} mgu</b> • {cur_zone_txt}",
                     tooltip_title=f"📊 Audit Prestasi Mingguan {curr_yr} ({eval_scope_lbl})",
                     relevance_html="Mengira kekerapan minggu epid tahun semasa yang mencecah atau melepasi Garisan Amaran (Alert) dan Garisan Wabak (Epid), menggunakan kriteria inklusif (≥) selaras dengan formula COUNTIF PKD.",
-                    formula_html=f"Minggu ≥ Alert: COUNTIF(Kes, ">={alert_ln}")  |  Minggu ≥ Epid: COUNTIF(Kes, ">={epid_ln}")",
+                    formula_html=f"Minggu ≥ Alert: COUNTIF(Kes, '>={alert_ln}')  |  Minggu ≥ Epid: COUNTIF(Kes, '>={epid_ln}')",
                     current_calc_html=(
                         f"<b>Ringkasan {curr_yr} ({eval_scope_lbl}):</b><br>"
                         f"• Kumulatif = <b>{eval_tot:,} kes</b> (YTD penuh: <b>{ytd_all_tot:,} kes</b>) | Purata = <b>{eval_mean:.2f}/mgu</b> | Median = <b>{eval_med:.1f}</b> | SD = <b>{eval_sd:.2f}</b><br>"
