@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -129,7 +130,6 @@ st._pkd_true_set_page_config(
 )
 # Sekat panggilan st.set_page_config kedua apabila skrip modul anak dijalankan
 st.set_page_config = lambda *args, **kwargs: None
-
 
 # =========================================================
 # CSS PENJAJARAN TENGAH HERO BANNER (HUB + DENGUE + SURVELAN)
@@ -561,7 +561,7 @@ def _read_tabular_flexible(raw_b: bytes, fname: str) -> pd.DataFrame:
         return pd.DataFrame()
     df.columns = [str(c).strip() for c in df.columns]
     if "Tarikh Daftar" not in df.columns and "Diagnosis" not in df.columns:
-        for i in range(min(12, len(df))):
+        for i in range(min(10, len(df))):
             r_vals = [str(v).strip() for v in df.iloc[i].values]
             if "Tarikh Daftar" in r_vals or "Lokaliti (Alamat Semasa)" in r_vals or "Diagnosis" in r_vals:
                 df.columns = r_vals
@@ -826,10 +826,12 @@ def compute_hub_bilik_gerakan_summary(vault_items_tuple: tuple):
     return dw_info, sw_info, df_cross
 
 
+
+
 # =========================================================
-# PATCH MASA-KOMPILASI 2027+ FUTURE-PROOF (DENGUEWATCH & SURVEILLANCEWATCH)
+# ENJIN NATIVE DENGUEWATCH: KALENDAR EPID KKM, ARKIB MULTI-FAIL & KELUK ALERT/EPID DAERAH
 # =========================================================
-DENGUE_HIST_PATCH_BLOCK = r'''def _pkd_excel_round_int(val: float) -> int:
+def _pkd_excel_round_int(val: float) -> int:
     """Pembundaran tepat mengikut fungsi Microsoft Excel =ROUND(x, 0) (round half-up untuk angka positif)."""
     if pd.isna(val):
         return 0
@@ -854,7 +856,15 @@ def _pkd_kkm_epi_year_week(dt_series: pd.Series):
     return epi_year, epi_week
 
 
-def _pkd_clean_edenggi_sheet(df):
+def _pkd_get_edenggi_anchor_date(df: pd.DataFrame, fallback_today: pd.Timestamp) -> pd.Timestamp:
+    candidates = []
+    for col in ["Tarikh Daftar", "Tkh Notifikasi"]:
+        if col in df.columns and df[col].notna().any():
+            candidates.append(pd.to_datetime(df[col], errors="coerce").max().normalize())
+    return max(candidates) if candidates else fallback_today
+
+
+def _pkd_clean_edenggi_sheet(df: pd.DataFrame) -> pd.DataFrame:
     if df is None or df.empty:
         return pd.DataFrame()
     df = df.copy()
@@ -906,8 +916,8 @@ def _pkd_clean_edenggi_sheet(df):
 
 
 @st.cache_data(show_spinner=False)
-def read_raw_bytes(raw_bytes, file_name, _v="v5_pkd_kkm_epiweek"):
-    """Membaca fail Excel (.xlsx, .xls — termasuk berbilang helaian tahun) dan CSV secara automatik."""
+def pkd_dw_read_raw_bytes(raw_bytes: bytes, file_name: str, _v: str = "v6_native_kkm_epiweek") -> pd.DataFrame:
+    """Membaca fail Excel (.xlsx, .xls — termasuk berbilang helaian tahun) dan CSV e-Denggi secara automatik."""
     fname_low = str(file_name).lower()
     df = None
 
@@ -1037,11 +1047,7 @@ def read_raw_bytes(raw_bytes, file_name, _v="v5_pkd_kkm_epiweek"):
     return df
 
 
-def load_data(uploaded_file):
-    return read_raw_bytes(uploaded_file.getvalue(), uploaded_file.name)
-
-
-def merge_datasets(df_hist, df_current):
+def pkd_dw_merge_datasets(df_hist, df_current):
     """Menggabungkan data sejarah multi-tahun dengan data tahun semasa secara selamat tanpa menggugurkan baris NaN."""
     if df_hist is None and df_current is None:
         return None
@@ -1085,19 +1091,19 @@ def merge_datasets(df_hist, df_current):
 
 
 @st.cache_data(show_spinner=False)
-def _load_hist_file_by_sig(fpath: str, mtime: float, fsize: int):
+def _pkd_load_hist_file_by_sig(fpath: str, mtime: float, fsize: int):
     with open(fpath, "rb") as f:
         raw_b = f.read()
-    return read_raw_bytes(raw_b, os.path.basename(fpath))
+    return pkd_dw_read_raw_bytes(raw_b, os.path.basename(fpath))
 
 
 @st.cache_data(show_spinner="Memuatkan & menyatukan pangkalan data sejarah multi-tahun...")
-def _load_merged_hist_archives(files_sig_tuple: tuple):
+def _pkd_load_merged_hist_archives(files_sig_tuple: tuple):
     parsed_parts = []
     for full_p, disp_nm, mt, sz in files_sig_tuple:
-        df_part = _load_hist_file_by_sig(full_p, mt, sz)
+        df_part = _pkd_load_hist_file_by_sig(full_p, mt, sz)
         if df_part is not None and not df_part.empty:
-            anch = get_dataset_anchor_date(df_part, pd.Timestamp("1970-01-01"))
+            anch = _pkd_get_edenggi_anchor_date(df_part, pd.Timestamp("1970-01-01"))
             parsed_parts.append((anch, disp_nm, df_part))
     if not parsed_parts:
         return None, None
@@ -1105,13 +1111,13 @@ def _load_merged_hist_archives(files_sig_tuple: tuple):
     df_merged_hist = None
     names = []
     for _, disp_nm, df_part in parsed_parts:
-        df_merged_hist = merge_datasets(df_merged_hist, df_part)
+        df_merged_hist = pkd_dw_merge_datasets(df_merged_hist, df_part)
         names.append(disp_nm)
     label_str = " + ".join(names) if len(names) <= 3 else f"{names[0]} + ... ({len(names)} fail arkib)"
     return df_merged_hist, label_str
 
 
-def load_historical_data():
+def pkd_dw_load_historical_data():
     """Mengimbas & menyatukan semua fail arkib data_sejarah* / historical_data* (cth: data_sejarah.xlsx + data_sejarah_2026.csv)."""
     found = []
     seen_real = set()
@@ -1144,7 +1150,7 @@ def load_historical_data():
 
     if not found:
         return None, None
-    return _load_merged_hist_archives(tuple(found))
+    return _pkd_load_merged_hist_archives(tuple(found))
 
 
 def compute_district_epid_thresholds(df: pd.DataFrame, active_rep_ts: pd.Timestamp, baseline_me_mode: str = "ALL_ACTUAL"):
@@ -1331,34 +1337,1493 @@ def compute_district_epid_thresholds(df: pd.DataFrame, active_rep_ts: pd.Timesta
     }
 
 
+def pkd_dw_render_epid_alert_curve(df: pd.DataFrame, active_rep_ts: pd.Timestamp, data_ref_date: pd.Timestamp, dw_ns: dict):
+    """Memaparkan Keluk Epidemik Mingguan Daerah, Garisan Amaran (Alert) & Garisan Wabak (Epid) di Workspace 1 (Sifar-Lindung Hover)."""
+    build_glass_kpi_html = dw_ns["build_glass_kpi_html"]
+    build_graph_info_strip_html = dw_ns["build_graph_info_strip_html"]
+    render_ai_conclusion_box = dw_ns["render_ai_conclusion_box"]
+    df_to_styled_html_table = dw_ns["df_to_styled_html_table"]
+    clean_locality_display = dw_ns["clean_locality_display"]
+    format_parlimen = dw_ns["format_parlimen"]
+
+    st.markdown("---")
+    pre_info = compute_district_epid_thresholds(df, active_rep_ts, baseline_me_mode="ALL_ACTUAL")
+    if pre_info is None:
+        return
+
+    curr_yr = pre_info["curr_yr"]
+    prior_yrs = pre_info["prior_yrs"]
+    baseline_yrs = pre_info["baseline_yrs"]
+    is_partial = pre_info["is_partial_latest"]
+    max_me_data = pre_info["max_me_data"]
+    last_comp_me = pre_info["last_completed_me"]
+
+    base_span_txt = (
+        f"{baseline_yrs[0]}–{baseline_yrs[-1]}"
+        if len(baseline_yrs) >= 2
+        else (str(baseline_yrs[0]) if len(baseline_yrs) == 1 else "Tiada Sejarah")
+    )
+
+    st.subheader(
+        f"📈 Keluk Epidemik Mingguan Daerah, Garisan Amaran (Alert) & Wabak (Epid) — {curr_yr} vs Baseline ({base_span_txt})"
+    )
+    st.caption(
+        f"Memantau beban pendaftaran kes denggi mingguan daerah berbanding **Garisan Purata (Mean)**, **Garisan Amaran (Alert = Mean + 1 SD)**, "
+        f"dan **Garisan Wabak (Epid = Mean + 2 SD)** daripada data terkumpul 5 tahun terdahulu (**{base_span_txt}**). "
+        "Gerakkan kursor pada graf untuk bacaan langsung setiap Minggu Epid pada jalur bacaan di atas graf tanpa sebarang kotak menutup garisan."
+    )
+
+    ctl_1, ctl_2, ctl_3, ctl_4 = st.columns([1.25, 1.05, 1.45, 1.25])
+    with ctl_1:
+        hide_partial_wk = st.toggle(
+            f"✂️ Fokus Minggu Lengkap (ME 1–{last_comp_me})"
+            if (is_partial and max_me_data > 1)
+            else "✂️ Fokus Minggu Lengkap Sahaja",
+            value=bool(is_partial and max_me_data > 1),
+            key=f"dw_ep_hide_partial_{curr_yr}_{max_me_data}_{is_partial}",
+            help=(
+                f"Aktif (Disyorkan): Menghentikan garisan utama {curr_yr} pada minggu lengkap terakhir (ME {last_comp_me}) "
+                f"supaya minggu semasa ME {max_me_data}* ({pre_info['partial_days_count']}/7 hari, {pre_info['partial_me_cases']} kes) "
+                "tidak menghasilkan kejatuhan palsu pada graf. Matikan untuk menyambung garisan hingga minggu semasa."
+            ),
+        )
+    with ctl_2:
+        show_med_zones = st.toggle(
+            "📏 Papar Median & Zon Ambang",
+            value=False,
+            key="dw_ep_show_median_zones",
+            help="Menambah garisan Median 5-Tahun serta lorekan latar belakang Zon Amaran (Jingga) dan Zon Wabak Epid (Merah) pada graf.",
+        )
+    with ctl_3:
+        default_overlay_yrs = prior_yrs[-2:] if len(prior_yrs) >= 2 else prior_yrs
+        selected_overlay_yrs = st.multiselect(
+            "📅 Tahun Perbandingan Pada Graf:",
+            options=prior_yrs,
+            default=default_overlay_yrs,
+            key=f"dw_ep_overlay_yrs_{curr_yr}_{len(prior_yrs)}",
+            help="Pilih mana-mana tahun sejarah (cth: 2024 & 2025) untuk ditindih bersama keluk tahun semasa.",
+        )
+    with ctl_4:
+        base_denom_lbl = st.selectbox(
+            "🧮 Penyebut Minggu Baseline 5-Thn:",
+            options=[
+                "Semua Minggu Sebenar (Termasuk ME 53)",
+                "ME 1–52 Sahaja (260 Minggu)",
+            ],
+            index=0,
+            key="dw_ep_base_denom_mode",
+            help="Piawai PKD menggunakan semua minggu epid sebenar dalam 5 tahun (termasuk ME 53 pada tahun 53-minggu seperti 2025 -> N=261).",
+        )
+
+    base_mode_code = "ME_1_52" if "ME 1–52" in base_denom_lbl else "ALL_ACTUAL"
+    info = (
+        pre_info
+        if base_mode_code == "ALL_ACTUAL"
+        else compute_district_epid_thresholds(df, active_rep_ts, baseline_me_mode="ME_1_52")
+    )
+    df_mat = info["df_matrix"]
+    ab = info["active_base"]
+    s_all = info["stats_all_wks"]
+    s_52 = info["stats_52_wks"]
+
+    plot_end_me = last_comp_me if (hide_partial_wk and is_partial and max_me_data > 1) else max_me_data
+    curr_eval_ser = df_mat.loc[df_mat["ME"] <= plot_end_me, ["ME", curr_yr]].dropna(subset=[curr_yr])
+    curr_all_ser = df_mat.loc[df_mat["ME"] <= max_me_data, ["ME", curr_yr]].dropna(subset=[curr_yr])
+
+    eval_vals = curr_eval_ser[curr_yr].values.astype(float)
+    ytd_all_tot = int(round(float(curr_all_ser[curr_yr].sum()))) if not curr_all_ser.empty else 0
+    eval_tot = int(round(float(np.sum(eval_vals)))) if len(eval_vals) > 0 else 0
+    eval_mean = float(np.mean(eval_vals)) if len(eval_vals) > 0 else 0.0
+    eval_med = float(np.median(eval_vals)) if len(eval_vals) > 0 else 0.0
+    eval_sd = float(np.std(eval_vals, ddof=1)) if len(eval_vals) > 1 else 0.0
+
+    if not curr_eval_ser.empty:
+        pk_idx = curr_eval_ser[curr_yr].idxmax()
+        pk_me = int(curr_eval_ser.loc[pk_idx, "ME"])
+        pk_val = int(curr_eval_ser.loc[pk_idx, curr_yr])
+        last_ev_me = int(curr_eval_ser["ME"].iloc[-1])
+        last_ev_val = int(curr_eval_ser[curr_yr].iloc[-1])
+    else:
+        pk_me, pk_val, last_ev_me, last_ev_val = 1, 0, 1, 0
+
+    eval_scope_lbl = (
+        f"ME 1–{plot_end_me} Lengkap"
+        if (hide_partial_wk and is_partial and max_me_data > 1)
+        else f"ME 1–{plot_end_me} YTD"
+    )
+
+    if is_partial and max_me_data > 1:
+        part_mode_txt = (
+            f"Garisan utama diplot sehingga **ME {last_comp_me}** (minggu lengkap terakhir); **ME {max_me_data}\\*** dipaparkan sebagai penanda berlian berongga (`◇`)."
+            if hide_partial_wk
+            else f"Garisan utama disambung termasuk minggu separa **ME {max_me_data}\\***."
+        )
+        st.caption(
+            f"ℹ️ **Nota Minggu Semasa Belum Lengkap (`ME {max_me_data}*`):** Merangkumi **{info['partial_days_count']}/7 hari** "
+            f"({info['partial_date_span_str']} = **{info['partial_me_cases']} kes**; Kumulatif penuh YTD = **{ytd_all_tot:,} kes**). {part_mode_txt}"
+        )
+
+    if ab is not None:
+        mean_ln = ab["mean_round"]
+        med_ln = ab["median_round"]
+        alert_ln = ab["alert_round"]
+        epid_ln = ab["epid_round"]
+
+        mes_ge_alert = [
+            int(r_m["ME"])
+            for _, r_m in curr_eval_ser.iterrows()
+            if int(r_m[curr_yr]) >= alert_ln
+        ]
+        mes_ge_epid = [
+            int(r_m["ME"])
+            for _, r_m in curr_eval_ser.iterrows()
+            if int(r_m[curr_yr]) >= epid_ln
+        ]
+
+        yr_brk_lines = []
+        for byr in baseline_yrs:
+            s_b = df_mat[byr].dropna() if base_mode_code == "ALL_ACTUAL" else df_mat.iloc[:52][byr].dropna()
+            yr_brk_lines.append(
+                f"• <b>{byr}:</b> {int(s_b.sum()):,} kes ({len(s_b)} ME, purata {s_b.mean():.2f}/mgu)"
+            )
+        yr_brk_html = "<br>".join(yr_brk_lines)
+
+        comp_261_260_html = ""
+        if s_all is not None and s_52 is not None:
+            comp_261_260_html = (
+                f"<br><b>Semakan Sensitiviti ({s_all['n_weeks']} Mgu vs {s_52['n_weeks']} Mgu ME 1–52):</b><br>"
+                f"Semua Minggu = {s_all['mean_exact']:.2f} / Alert {s_all['alert_exact']:.2f} (→{s_all['alert_round']}) / Epid {s_all['epid_exact']:.2f} (→{s_all['epid_round']})<br>"
+                f"ME 1–52 Sahaja = {s_52['mean_exact']:.2f} / Alert {s_52['alert_exact']:.2f} (→{s_52['alert_round']}) / Epid {s_52['epid_exact']:.2f} (→{s_52['epid_round']})"
+            )
+
+        ak1, ak2, ak3, ak4 = st.columns(4)
+        with ak1:
+            st.markdown(
+                build_glass_kpi_html(
+                    label=f"Garisan Purata / Mean ({base_span_txt})",
+                    value_str=f"{mean_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['mean_exact']:.2f}</b> • Median: <b>{med_ln}</b> • N = <b>{ab['n_weeks']} ME</b>",
+                    tooltip_title=f"📏 Garisan Purata Mingguan / Mean Line ({base_span_txt})",
+                    relevance_html="Aras asas endemik mingguan daerah yang dikira dengan menggabungkan kesemua minggu epid sebenar merentas 5 tahun lengkap terdahulu ke dalam satu sampel rujukan.",
+                    formula_html="Mean (x̄) = ΣKes_5-Tahun ÷ N_Minggu  |  Excel: =ROUND(AVERAGE(B2:F54), 0)",
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}):</b><br>"
+                        f"{ab['total_cases']:,} jumlah kes ÷ {ab['n_weeks']} minggu = <b>{ab['mean_exact']:.4f}</b> → Dibundarkan = <b>{mean_ln} kes/minggu</b> "
+                        f"(Median = <b>{ab['median_exact']:.1f}</b>; Julat: {ab['min_val']} – {ab['peak_label']}).<br>"
+                        f"<b>Pecahan Tahunan Baseline:</b><br>{yr_brk_html}"
+                    ),
+                    accent_color="#475569",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak2:
+            st.markdown(
+                build_glass_kpi_html(
+                    label="Garisan Amaran / Alert (+1 SD)",
+                    value_str=f"{alert_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['alert_exact']:.2f}</b> ({ab['mean_exact']:.2f} + {ab['sd_exact']:.2f})",
+                    tooltip_title="🟠 Garisan Amaran / Alert Level (Mean + 1 SD)",
+                    relevance_html="Ambang amaran awal daerah. Apabila kes mingguan mencapai atau melepasi paras ini, aktiviti survelan vektor, pemeriksaan pembiakan (PTP/S&D), dan larvisid perlu dipertingkatkan segera sebelum tercetusnya gelombang wabak.",
+                    formula_html="1 SD (s) = √[ Σ(x_i − x̄)² ÷ (N − 1) ] [=STDEV()]  |  Alert = ROUND(Mean + 1 SD, 0)",
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}, N={ab['n_weeks']}):</b><br>"
+                        f"Purata (x̄) = <b>{ab['mean_exact']:.4f}</b> | Sisihan Piawai Sampel (1 SD) = <b>{ab['sd_exact']:.4f}</b><br>"
+                        f"Alert Tepat = {ab['mean_exact']:.4f} + {ab['sd_exact']:.4f} = <b>{ab['alert_exact']:.4f}</b> → Dibundarkan = <b>{alert_ln} kes/minggu</b>."
+                        f"{comp_261_260_html}"
+                    ),
+                    accent_color="#d97706",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak3:
+            st.markdown(
+                build_glass_kpi_html(
+                    label="Garisan Wabak / Epid (+2 SD)",
+                    value_str=f"{epid_ln} kes/mgu",
+                    sub_str=f"Tepat: <b>{ab['epid_exact']:.2f}</b> ({ab['mean_exact']:.2f} + {ab['sd2_exact']:.2f})",
+                    tooltip_title="🔴 Garisan Wabak / Epid Level (Mean + 2 SD)",
+                    relevance_html="Ambang epidemik daerah (~persentil ke-97.5 taburan normal). Kes mingguan pada atau melebihi garisan merah ini menandakan lonjakan luar biasa peringkat daerah yang memerlukan mobilisasi Bilik Gerakan dan operasi kawalan bersepadu (PKD + PBT/DBKL).",
+                    formula_html="2 SD = 2 × STDEV(5-Tahun)  |  Epid = ROUND(Mean + 2 SD, 0)",
+                    current_calc_html=(
+                        f"<b>Pengiraan Semasa ({base_span_txt}, N={ab['n_weeks']}):</b><br>"
+                        f"Purata (x̄) = <b>{ab['mean_exact']:.4f}</b> | 2 × SD = 2 × {ab['sd_exact']:.4f} = <b>{ab['sd2_exact']:.4f}</b><br>"
+                        f"Epid Tepat = {ab['mean_exact']:.4f} + {ab['sd2_exact']:.4f} = <b>{ab['epid_exact']:.4f}</b> → Dibundarkan = <b>{epid_ln} kes/minggu</b>."
+                        f"{comp_261_260_html}"
+                    ),
+                    accent_color="#dc2626",
+                ),
+                unsafe_allow_html=True,
+            )
+        with ak4:
+            if last_ev_val >= epid_ln:
+                cur_zone_col = "#dc2626"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (ZON EPID ≥{epid_ln})"
+            elif last_ev_val >= alert_ln:
+                cur_zone_col = "#d97706"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (ZON ALERT ≥{alert_ln})"
+            else:
+                cur_zone_col = "#059669"
+                cur_zone_txt = f"ME {last_ev_me:02d}: {last_ev_val} kes (Di Bawah Alert)"
+
+            al_list_str = ", ".join(f"ME{m:02d}" for m in mes_ge_alert) if mes_ge_alert else "Tiada"
+            ep_list_str = ", ".join(f"ME{m:02d}" for m in mes_ge_epid) if mes_ge_epid else "Tiada"
+
+            st.markdown(
+                build_glass_kpi_html(
+                    label=f"Minggu Melepasi Ambang ({curr_yr})",
+                    value_str=f"{len(mes_ge_alert)} Mgu ≥ Alert",
+                    sub_str=f"≥ Epid ({epid_ln}): <b>{len(mes_ge_epid)} mgu</b> • {cur_zone_txt}",
+                    tooltip_title=f"📊 Audit Prestasi Mingguan {curr_yr} ({eval_scope_lbl})",
+                    relevance_html="Mengira kekerapan minggu epid tahun semasa yang mencecah atau melepasi Garisan Amaran (Alert) dan Garisan Wabak (Epid), menggunakan kriteria inklusif (≥) selaras dengan formula COUNTIF PKD.",
+                    formula_html=f"Minggu ≥ Alert: COUNTIF(Kes, '>={alert_ln}')  |  Minggu ≥ Epid: COUNTIF(Kes, '>={epid_ln}')",
+                    current_calc_html=(
+                        f"<b>Ringkasan {curr_yr} ({eval_scope_lbl}):</b><br>"
+                        f"• Kumulatif = <b>{eval_tot:,} kes</b> (YTD penuh: <b>{ytd_all_tot:,} kes</b>) | Purata = <b>{eval_mean:.2f}/mgu</b> | Median = <b>{eval_med:.1f}</b> | SD = <b>{eval_sd:.2f}</b><br>"
+                        f"• Puncak = <b>{pk_val} kes (ME {pk_me:02d})</b> | Minggu Terkini Dinilai = <b>{cur_zone_txt}</b><br>"
+                        f"• <b>Senarai Minggu ≥ Alert ({len(mes_ge_alert)}):</b> {al_list_str}<br>"
+                        f"• <b>Senarai Minggu ≥ Epid ({len(mes_ge_epid)}):</b> {ep_list_str}"
+                    ),
+                    accent_color=cur_zone_col,
+                ),
+                unsafe_allow_html=True,
+            )
+    else:
+        mean_ln = med_ln = alert_ln = epid_ln = None
+        mes_ge_alert, mes_ge_epid = [], []
+        st.info(
+            "ℹ️ Tiada tahun sejarah terdahulu ditemui dalam dataset semasa untuk mengira ambang 5-Tahun (Mean / Alert / Epid). "
+            "Pastikan `data_sejarah.xlsx` berada dalam repositori atau muat naik fail sejarah bersama fail harian."
+        )
+
+    if ab is not None:
+        st.markdown(
+            build_graph_info_strip_html(
+                strip_title=f"📈 Keluk Epidemik Mingguan PKD ({curr_yr} vs {', '.join(str(y) for y in selected_overlay_yrs) if selected_overlay_yrs else 'Ambang 5-Tahun'}) — Baseline {base_span_txt}",
+                tooltip_title="📐 Cara Membaca Graf & Metodologi Garisan Alert / Epid",
+                relevance_html=(
+                    "1. <b>Garisan Mendatar (Mean, Alert & Epid):</b> Dikira daripada taburan kes mingguan terkumpul selama 5 tahun lengkap terdahulu "
+                    f"(<b>{base_span_txt}</b>, N = <b>{ab['n_weeks']} minggu</b>), memberikan penanda aras tetap sepanjang ME 1 hingga ME 53.<br>"
+                    "2. <b>Titik Warna Pada Garisan Tahun Semasa:</b> Titik bertukar <span style='color:#fca5a5;font-weight:700;'>Merah (≥ Epid)</span>, "
+                    "<span style='color:#fde68a;font-weight:700;'>Jingga (≥ Alert)</span>, atau <span style='color:#93c5fd;font-weight:700;'>Biru Tua (Bawah Alert)</span> secara automatik.<br>"
+                    "3. <b>Kawalan Minggu Separa:</b> Minggu epid semasa yang belum genap 7 hari (Ahad–Sabtu) dikecualikan secara lalai daripada garisan utama supaya graf tidak kelihatan menjunam secara palsu."
+                ),
+                formula_html=(
+                    f"Mean = ROUND({ab['mean_exact']:.2f}, 0) = {mean_ln}  |  "
+                    f"Alert = ROUND({ab['mean_exact']:.2f} + {ab['sd_exact']:.2f}, 0) = {alert_ln}  |  "
+                    f"Epid = ROUND({ab['mean_exact']:.2f} + 2×{ab['sd_exact']:.2f}, 0) = {epid_ln}"
+                ),
+                current_calc_html=(
+                    f"<b>Status {curr_yr} ({eval_scope_lbl}):</b> Purata mingguan <b>{eval_mean:.2f} kes/mgu</b> berbanding garisan Mean <b>{mean_ln}</b> "
+                    f"dan Alert <b>{alert_ln}</b>; puncak pada <b>ME {pk_me:02d} ({pk_val} kes)</b>."
+                ),
+            ),
+            unsafe_allow_html=True,
+        )
+
+    hud_dom_id = f"dw_ep_hud_{curr_yr}_{plot_end_me}_{base_mode_code}"
+    fig_dist = go.Figure()
+    x_me = df_mat["ME"].tolist()
+
+    y_max_candidates = [float(curr_all_ser[curr_yr].max()) if not curr_all_ser.empty else 10.0]
+    for oy in selected_overlay_yrs:
+        if oy in df_mat.columns and df_mat[oy].notna().any():
+            y_max_candidates.append(float(df_mat[oy].max()))
+    if epid_ln is not None:
+        y_max_candidates.append(float(epid_ln) * 1.15)
+    y_upper_bound = max(y_max_candidates) * 1.12
+
+    if show_med_zones and ab is not None:
+        fig_dist.add_hrect(
+            y0=alert_ln,
+            y1=epid_ln,
+            fillcolor="rgba(237, 125, 49, 0.08)",
+            line_width=0,
+            layer="below",
+        )
+        fig_dist.add_hrect(
+            y0=epid_ln,
+            y1=max(y_upper_bound, epid_ln + 15),
+            fillcolor="rgba(192, 0, 0, 0.07)",
+            line_width=0,
+            layer="below",
+        )
+
+    hist_palette_extra = ["#94A3B8", "#A855F7", "#06B6D4", "#F43F5E", "#64748B", "#14B8A6"]
+    overlay_color_map = {}
+    for idx_oy, oy in enumerate(sorted(selected_overlay_yrs)):
+        if oy not in df_mat.columns:
+            continue
+        if oy == curr_yr - 2:
+            c_oy, w_oy = "#8FAADC", 1.9
+        elif oy == curr_yr - 1:
+            c_oy, w_oy = "#70AD47", 2.3
+        else:
+            c_oy, w_oy = hist_palette_extra[idx_oy % len(hist_palette_extra)], 1.6
+        overlay_color_map[oy] = c_oy
+
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=df_mat[oy],
+                mode="lines",
+                name=str(oy),
+                connectgaps=False,
+                line=dict(color=c_oy, width=w_oy),
+                hovertemplate=f"<b>{oy}:</b> %{{y:.0f}} kes<extra></extra>",
+            )
+        )
+
+    if ab is not None:
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[mean_ln] * len(x_me),
+                mode="lines",
+                name=f"MEAN ({mean_ln})",
+                line=dict(color="#7F7F7F", width=2.0, dash="dot"),
+                hoverinfo="skip",
+            )
+        )
+        if show_med_zones:
+            fig_dist.add_trace(
+                go.Scatter(
+                    x=x_me,
+                    y=[med_ln] * len(x_me),
+                    mode="lines",
+                    name=f"MEDIAN ({med_ln})",
+                    line=dict(color="#6366F1", width=1.8, dash="dashdot"),
+                    hoverinfo="skip",
+                )
+            )
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[alert_ln] * len(x_me),
+                mode="lines",
+                name=f"ALERT LEVEL ({alert_ln})",
+                line=dict(color="#ED7D31", width=2.4, dash="dash"),
+                hoverinfo="skip",
+            )
+        )
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_me,
+                y=[epid_ln] * len(x_me),
+                mode="lines",
+                name=f"EPID LEVEL ({epid_ln})",
+                line=dict(color="#C00000", width=2.6, dash="solid"),
+                hoverinfo="skip",
+            )
+        )
+
+    y_curr_plot = [
+        (df_mat.loc[idx_r, curr_yr] if int(df_mat.loc[idx_r, "ME"]) <= plot_end_me else np.nan)
+        for idx_r in df_mat.index
+    ]
+    pt_colors = []
+    pt_sizes = []
+    curr_short_tags = []
+    for me_v, val_c in zip(x_me, y_curr_plot):
+        if pd.isna(val_c):
+            pt_colors.append("#1F4E78")
+            pt_sizes.append(6)
+            curr_short_tags.append("")
+        else:
+            vc_int = int(round(val_c))
+            if ab is not None:
+                if vc_int >= epid_ln:
+                    pt_colors.append("#C00000")
+                    pt_sizes.append(8.5)
+                    curr_short_tags.append(f" [EPID +{vc_int - epid_ln}]")
+                elif vc_int >= alert_ln:
+                    pt_colors.append("#ED7D31")
+                    pt_sizes.append(7.5)
+                    curr_short_tags.append(f" [ALERT +{vc_int - alert_ln}]")
+                else:
+                    pt_colors.append("#1F4E78")
+                    pt_sizes.append(6.0)
+                    curr_short_tags.append("")
+            else:
+                pt_colors.append("#1F4E78")
+                pt_sizes.append(6.5)
+                curr_short_tags.append("")
+
+    fig_dist.add_trace(
+        go.Scatter(
+            x=x_me,
+            y=y_curr_plot,
+            mode="lines+markers",
+            name=f"{curr_yr} (ME 1–{plot_end_me})",
+            connectgaps=False,
+            line=dict(color="#1F4E78", width=3.3),
+            marker=dict(
+                color=pt_colors,
+                size=pt_sizes,
+                line=dict(color="#ffffff", width=1.2),
+            ),
+            customdata=curr_short_tags,
+            hovertemplate=f"<b>{curr_yr}: %{{y:.0f}} kes</b>%{{customdata}}<extra></extra>",
+        )
+    )
+
+    if hide_partial_wk and is_partial and max_me_data > plot_end_me:
+        fig_dist.add_trace(
+            go.Scatter(
+                x=[max_me_data],
+                y=[info["partial_me_cases"]],
+                mode="markers",
+                name=f"ME {max_me_data}* (Separa {info['partial_days_count']}/7h)",
+                marker=dict(
+                    symbol="diamond-open",
+                    size=10,
+                    color="#1F4E78",
+                    line=dict(width=2.2, color="#1F4E78"),
+                ),
+                hovertemplate=f"<b>{curr_yr} (ME {max_me_data}* Separa {info['partial_days_count']}/7h):</b> %{{y:.0f}} kes<extra></extra>",
+            )
+        )
+
+    week_hud_payload = {}
+    for idx_r in df_mat.index:
+        me_num = int(df_mat.loc[idx_r, "ME"])
+        raw_c_val = df_mat.loc[idx_r, curr_yr]
+        is_part_wk = bool(is_partial and me_num == max_me_data and max_me_data > last_comp_me)
+        me_disp = f"ME {me_num:02d}*" if is_part_wk else f"ME {me_num:02d}"
+
+        if pd.notna(raw_c_val):
+            vc_i = int(round(float(raw_c_val)))
+            c_txt = f"{vc_i} kes" + (f" (Separa {info['partial_days_count']}/7h)" if is_part_wk else "")
+            if ab is not None:
+                d_mean = vc_i - mean_ln
+                mean_cmp = f"{d_mean:+d} vs Mean ({mean_ln})"
+                if vc_i >= epid_ln:
+                    z_txt = f"🚨 ZON EPID (+{vc_i - epid_ln} vs {epid_ln})"
+                    z_bg, z_fg = "#fee2e2", "#991b1b"
+                elif vc_i >= alert_ln:
+                    z_txt = f"⚠️ ZON ALERT (+{vc_i - alert_ln} vs {alert_ln})"
+                    z_bg, z_fg = "#ffedd5", "#9a3412"
+                else:
+                    z_txt = f"🟢 Bawah Alert ({vc_i - alert_ln} vs {alert_ln})"
+                    z_bg, z_fg = "#dcfce7", "#166534"
+            else:
+                mean_cmp = ""
+                z_txt, z_bg, z_fg = "Data Semasa", "#e0f2fe", "#075985"
+        else:
+            c_txt = "Belum tiba"
+            mean_cmp = ""
+            z_txt, z_bg, z_fg = "Minggu Hadapan", "#f1f5f9", "#64748b"
+
+        ov_items = []
+        for oy in sorted(selected_overlay_yrs):
+            if oy in df_mat.columns:
+                ov_v = df_mat.loc[idx_r, oy]
+                ov_items.append({
+                    "yr": str(oy),
+                    "val": f"{int(round(float(ov_v)))} kes" if pd.notna(ov_v) else "-",
+                    "col": overlay_color_map.get(oy, "#475569"),
+                })
+
+        week_hud_payload[str(me_num)] = {
+            "me_lbl": me_disp,
+            "curr_yr": str(curr_yr),
+            "curr_val": c_txt,
+            "zone_txt": z_txt,
+            "zone_bg": z_bg,
+            "zone_fg": z_fg,
+            "mean_cmp": mean_cmp,
+            "overlays": ov_items,
+            "thresh": (
+                f"Mean: {mean_ln}"
+                + (f" • Median: {med_ln}" if show_med_zones else "")
+                + f" • Alert: {alert_ln} • Epid: {epid_ln}"
+                if ab is not None
+                else ""
+            ),
+        }
+
+    default_hud_me = str(last_ev_me)
+    st.markdown(
+        f'<div id="{hud_dom_id}" class="dw-epid-live-hud" '
+        f'style="background:linear-gradient(90deg,rgba(240,249,255,0.96),rgba(255,255,255,0.96));'
+        f'border:1px solid rgba(14,165,233,0.35);border-left:4px solid #0284c7;border-radius:11px;'
+        f'padding:7px 12px;margin:2px 0 6px 0;font-size:0.79rem;color:#0f172a;'
+        f'box-shadow:0 4px 14px rgba(15,23,42,0.04);">'
+        f'🔍 <b>Bacaan Minggu Epid (Sifar-Lindung):</b> Gerakkan kursor merentas graf di bawah untuk membaca angka tepat setiap minggu di sini tanpa sebarang kotak menutup garisan.'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    fig_dist.update_xaxes(
+        title="Minggu Epidemiologi (ME 1 – ME 53)",
+        tickmode="array",
+        tickvals=list(range(1, 54, 2)),
+        ticktext=[str(m) for m in range(1, 54, 2)],
+        range=[0.5, 53.5],
+        gridcolor="rgba(203, 213, 225, 0.45)",
+        showspikes=True,
+        spikemode="across",
+        spikesnap="cursor",
+        spikethickness=1.3,
+        spikedash="dot",
+        spikecolor="#0284c7",
+    )
+    fig_dist.update_yaxes(
+        title="Kes Denggi Berdaftar Mingguan",
+        rangemode="tozero",
+        gridcolor="rgba(203, 213, 225, 0.45)",
+    )
+    fig_dist.update_layout(
+        meta={"dw_epid_hud_id": hud_dom_id},
+        height=430,
+        margin=dict(t=26, b=16, l=12, r=14),
+        hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="rgba(15, 23, 42, 0.88)",
+            bordercolor="rgba(56, 189, 248, 0.55)",
+            font=dict(size=11, color="#f8fafc"),
+        ),
+        paper_bgcolor="rgba(255,255,255,0.86)",
+        plot_bgcolor="rgba(255,255,255,0.65)",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="left",
+            x=0,
+            font=dict(size=11.5),
+        ),
+    )
+    st.plotly_chart(
+        fig_dist,
+        use_container_width=True,
+        key=f"dw_dist_epid_alert_chart_{curr_yr}_{plot_end_me}_{base_mode_code}_{show_med_zones}",
+    )
+
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const win = window.parent;
+            const doc = win.document;
+            const hudId = {json.dumps(hud_dom_id)};
+            const weekMap = {json.dumps(week_hud_payload)};
+            const defaultMe = {json.dumps(default_hud_me)};
+
+            if (!doc.getElementById('dw-ep-no-overlap-style')) {{
+                const st = doc.createElement('style');
+                st.id = 'dw-ep-no-overlap-style';
+                st.textContent = `
+                    .js-plotly-plot.dw-hide-floating-hover .hoverlayer .hovertext {{
+                        display: none !important;
+                        opacity: 0 !important;
+                        pointer-events: none !important;
+                    }}
+                    .dw-ep-hud-btn {{
+                        background: #e2e8f0;
+                        color: #1e293b;
+                        border: 1px solid #cbd5e1;
+                        border-radius: 999px;
+                        padding: 2px 9px;
+                        font-size: 0.71rem;
+                        font-weight: 700;
+                        cursor: pointer;
+                        margin-left: 4px;
+                    }}
+                    .dw-ep-hud-btn:hover {{
+                        background: #bae6fd;
+                        border-color: #0284c7;
+                        color: #0369a1;
+                    }}
+                `;
+                doc.head.appendChild(st);
+            }}
+
+            if (win.__dwEpShowCursorBox === undefined) {{
+                win.__dwEpShowCursorBox = false;
+            }}
+
+            function esc(s) {{
+                const d = doc.createElement('div');
+                d.textContent = (s === null || s === undefined) ? '' : String(s);
+                return d.innerHTML;
+            }}
+
+            function renderWeekHud(hudEl, plotEl, meKey, isPinned) {{
+                const d = weekMap[String(meKey)];
+                if (!d || !hudEl) return;
+                hudEl._curMe = String(meKey);
+
+                let ovHtml = '';
+                if (Array.isArray(d.overlays)) {{
+                    d.overlays.forEach(o => {{
+                        ovHtml += '<span style="background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:1px 7px;font-size:0.75rem;">' +
+                            '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + esc(o.col) + ';margin-right:4px;"></span>' +
+                            '<b>' + esc(o.yr) + ':</b> ' + esc(o.val) + '</span>';
+                    }});
+                }}
+
+                const meanHtml = d.mean_cmp
+                    ? ('<span style="background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;padding:1px 7px;font-size:0.75rem;color:#334155;">⚖️ <b>' + esc(d.mean_cmp) + '</b></span>')
+                    : '';
+                const threshHtml = d.thresh
+                    ? ('<span style="font-size:0.73rem;color:#475569;margin-left:4px;">(' + esc(d.thresh) + ')</span>')
+                    : '';
+
+                const pinBadge = isPinned
+                    ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:999px;padding:1px 8px;font-size:0.7rem;font-weight:800;">📌 DIKUNCI</span><button type="button" class="dw-ep-hud-btn dw-ep-unpin">✖ Lepas</button>'
+                    : '<span style="font-size:0.71rem;color:#64748b;">Klik titik pada graf untuk kunci</span>';
+                const boxLbl = win.__dwEpShowCursorBox ? '💬 Kotak Kursor: Ringkas' : '💬 Kotak Kursor: Mati (Sifar-Lindung)';
+
+                hudEl.style.borderLeftColor = isPinned ? '#d97706' : '#0284c7';
+                hudEl.innerHTML =
+                    '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;">' +
+                        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">' +
+                            '<span style="background:#0f172a;color:#ffffff;font-weight:800;font-size:0.77rem;padding:2px 9px;border-radius:6px;">' + esc(d.me_lbl) + '</span>' +
+                            '<span style="background:#ffffff;border:1.5px solid #1F4E78;border-radius:6px;padding:1px 8px;font-size:0.79rem;"><b>' + esc(d.curr_yr) + ':</b> <b style="color:#1F4E78;font-size:0.84rem;">' + esc(d.curr_val) + '</b></span>' +
+                            '<span style="background:' + esc(d.zone_bg) + ';color:' + esc(d.zone_fg) + ';font-weight:800;font-size:0.73rem;padding:2px 8px;border-radius:999px;">' + esc(d.zone_txt) + '</span>' +
+                            meanHtml + ovHtml + threshHtml +
+                        '</div>' +
+                        '<div style="display:flex;align-items:center;gap:4px;">' +
+                            pinBadge +
+                            '<button type="button" class="dw-ep-hud-btn dw-ep-toggle-box" title="Papar atau sembunyikan kotak kecil pada kursor">' + boxLbl + '</button>' +
+                        '</div>' +
+                    '</div>';
+
+                const btnBox = hudEl.querySelector('.dw-ep-toggle-box');
+                if (btnBox) {{
+                    btnBox.addEventListener('click', function(ev) {{
+                        ev.stopPropagation();
+                        win.__dwEpShowCursorBox = !win.__dwEpShowCursorBox;
+                        if (plotEl) {{
+                            if (win.__dwEpShowCursorBox) plotEl.classList.remove('dw-hide-floating-hover');
+                            else plotEl.classList.add('dw-hide-floating-hover');
+                        }}
+                        renderWeekHud(hudEl, plotEl, hudEl._curMe || defaultMe, hudEl.dataset.pinned === '1');
+                    }});
+                }}
+                const btnUnpin = hudEl.querySelector('.dw-ep-unpin');
+                if (btnUnpin) {{
+                    btnUnpin.addEventListener('click', function(ev) {{
+                        ev.stopPropagation();
+                        hudEl.dataset.pinned = '0';
+                        renderWeekHud(hudEl, plotEl, hudEl._curMe || defaultMe, false);
+                    }});
+                }}
+            }}
+
+            function tryBindEpidPlot() {{
+                const hudEl = doc.getElementById(hudId);
+                if (!hudEl) return false;
+
+                const plots = doc.querySelectorAll('.js-plotly-plot');
+                let targetPlot = null;
+                for (const p of plots) {{
+                    if (p.layout && p.layout.meta && p.layout.meta.dw_epid_hud_id === hudId) {{
+                        targetPlot = p;
+                        break;
+                    }}
+                }}
+                if (!targetPlot || typeof targetPlot.on !== 'function') return false;
+                if (targetPlot.dataset.dwEpidBound === '1') return true;
+                targetPlot.dataset.dwEpidBound = '1';
+
+                if (!win.__dwEpShowCursorBox) {{
+                    targetPlot.classList.add('dw-hide-floating-hover');
+                }}
+                renderWeekHud(hudEl, targetPlot, defaultMe, false);
+
+                targetPlot.on('plotly_hover', function(ev) {{
+                    if (hudEl.dataset.pinned === '1') return;
+                    if (ev && ev.points && ev.points.length > 0) {{
+                        const xVal = Math.round(Number(ev.points[0].x));
+                        if (weekMap[String(xVal)]) {{
+                            renderWeekHud(hudEl, targetPlot, String(xVal), false);
+                        }}
+                    }}
+                }});
+
+                targetPlot.on('plotly_click', function(ev) {{
+                    if (ev && ev.points && ev.points.length > 0) {{
+                        const xVal = String(Math.round(Number(ev.points[0].x)));
+                        if (!weekMap[xVal]) return;
+                        const wasSamePin = (hudEl.dataset.pinned === '1' && hudEl._curMe === xVal);
+                        hudEl.dataset.pinned = wasSamePin ? '0' : '1';
+                        renderWeekHud(hudEl, targetPlot, xVal, !wasSamePin);
+                    }}
+                }});
+                return true;
+            }}
+
+            if (!tryBindEpidPlot()) {{
+                let tries = 0;
+                const tmr = setInterval(() => {{
+                    tries += 1;
+                    if (tryBindEpidPlot() || tries > 25) clearInterval(tmr);
+                }}, 220);
+            }}
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+    if ab is not None and len(eval_vals) > 0:
+        recent_4 = eval_vals[-4:] if len(eval_vals) >= 4 else eval_vals
+        prev_4 = eval_vals[-8:-4] if len(eval_vals) >= 8 else eval_vals[: max(len(eval_vals) - 4, 1)]
+        r4_mean = float(np.mean(recent_4))
+        p4_mean = float(np.mean(prev_4)) if len(prev_4) > 0 else r4_mean
+        arah_4m = (
+            "menurun"
+            if r4_mean < p4_mean - 1.0
+            else ("meningkat" if r4_mean > p4_mean + 1.0 else "stabil/mendatar")
+        )
+        st.markdown(
+            render_ai_conclusion_box(
+                f"Rumusan Epidemiologi Keluk Daerah {curr_yr} ({eval_scope_lbl})",
+                f"Berdasarkan baseline 5 tahun <b>{base_span_txt}</b> (<b>N = {ab['n_weeks']} minggu</b>; Mean = <b>{mean_ln}</b>, "
+                f"Alert = <b>{alert_ln}</b>, Epid = <b>{epid_ln}</b>), beban mingguan <b>{curr_yr}</b> mencatatkan purata "
+                f"<b>{eval_mean:.2f} kes/minggu</b> dengan kemuncak pada <b>ME {pk_me:02d} ({pk_val} kes)</b>. "
+                f"Sebanyak <b>{len(mes_ge_alert)} minggu</b> mencecah/melepasi Garisan Amaran (≥{alert_ln} kes) termasuk "
+                f"<b>{len(mes_ge_epid)} minggu</b> yang melepasi Garisan Wabak Epid (≥{epid_ln} kes). "
+                f"Purata 4 minggu lengkap terkini bergerak <b>{arah_4m} ({r4_mean:.1f} vs {p4_mean:.1f} kes/mgu)</b>, "
+                f"dengan bacaan minggu lengkap terakhir pada <b>ME {last_ev_me:02d} = {last_ev_val} kes</b>.",
+            ),
+            unsafe_allow_html=True,
+        )
+
+    with st.expander(
+        f"📊 Jadual Audit Formula Baseline ({base_span_txt}), Ringkasan Tahunan & Top 10 Lokaliti ({curr_yr})",
+        expanded=False,
+    ):
+        au_c1, au_c2 = st.columns([1.35, 1.0])
+        with au_c1:
+            if s_all is not None and s_52 is not None:
+                st.markdown("**1️⃣ Jadual Audit Parameter & Formula Baseline 5-Tahun (Perbandingan Semua Minggu vs ME 1–52):**")
+                df_form_audit = pd.DataFrame(
+                    [
+                        {
+                            "Parameter Baseline": f"Jumlah Kes Berdaftar ({base_span_txt})",
+                            "Formula Rujukan Excel": "=SUM(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['total_cases']:,}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['total_cases']:,}",
+                        },
+                        {
+                            "Parameter Baseline": "Bilangan Minggu Epidemiologi (N)",
+                            "Formula Rujukan Excel": "=COUNT(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": str(s_all["n_weeks"]),
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": str(s_52["n_weeks"]),
+                        },
+                        {
+                            "Parameter Baseline": "Purata Mingguan / Mean (Tepat → Bundar)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE(B2:F54), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['mean_exact']:.2f} → {s_all['mean_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['mean_exact']:.2f} → {s_52['mean_round']}",
+                        },
+                        {
+                            "Parameter Baseline": "Median Kes Mingguan",
+                            "Formula Rujukan Excel": "=MEDIAN(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['median_exact']:.1f}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['median_exact']:.1f}",
+                        },
+                        {
+                            "Parameter Baseline": "Sisihan Piawai Sampel (1 SD / 2 SD)",
+                            "Formula Rujukan Excel": "=STDEV(B2:F54)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['sd_exact']:.2f} / {s_all['sd2_exact']:.2f}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['sd_exact']:.2f} / {s_52['sd2_exact']:.2f}",
+                        },
+                        {
+                            "Parameter Baseline": "GARISAN AMARAN / ALERT (Mean + 1 SD)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE()+STDEV(), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['alert_exact']:.2f} → {s_all['alert_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['alert_exact']:.2f} → {s_52['alert_round']}",
+                        },
+                        {
+                            "Parameter Baseline": "GARISAN WABAK / EPID (Mean + 2 SD)",
+                            "Formula Rujukan Excel": "=ROUND(AVERAGE()+2*STDEV(), 0)",
+                            f"Semua Minggu ({s_all['n_weeks']} ME)": f"{s_all['epid_exact']:.2f} → {s_all['epid_round']}",
+                            f"ME 1–52 Sahaja ({s_52['n_weeks']} ME)": f"{s_52['epid_exact']:.2f} → {s_52['epid_round']}",
+                        },
+                    ]
+                )
+                st.markdown(df_to_styled_html_table(df_form_audit), unsafe_allow_html=True)
+                st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+
+            st.markdown(f"**2️⃣ Ringkasan Statistik Tahunan Multi-Tahun (Kumulatif Setara ME 1–{last_comp_me}):**")
+            yr_sum_rows = []
+            for y_it in info["avail_yrs"]:
+                if y_it < curr_yr:
+                    s_y = df_mat[y_it].dropna()
+                    s_same = df_mat.loc[df_mat["ME"] <= last_comp_me, y_it].dropna()
+                    pk_m_y = int(df_mat.loc[s_y.idxmax(), "ME"]) if not s_y.empty else 1
+                    yr_sum_rows.append(
+                        {
+                            "Tahun": str(y_it),
+                            "Minggu Epid": int(len(s_y)),
+                            "Jumlah Kes": int(round(float(s_y.sum()))),
+                            f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_same.sum()))),
+                            "Purata": round(float(s_y.mean()), 2) if len(s_y) > 0 else 0.0,
+                            "Median": round(float(s_y.median()), 1) if len(s_y) > 0 else 0.0,
+                            "SD": round(float(s_y.std(ddof=1)), 2) if len(s_y) > 1 else 0.0,
+                            "Minggu Puncak": f"{int(s_y.max())} (ME {pk_m_y:02d})" if not s_y.empty else "-",
+                        }
+                    )
+                else:
+                    s_comp = df_mat.loc[df_mat["ME"] <= last_comp_me, curr_yr].dropna()
+                    if not s_comp.empty:
+                        pk_mc = int(df_mat.loc[s_comp.idxmax(), "ME"])
+                        yr_sum_rows.append(
+                            {
+                                "Tahun": f"{curr_yr} (ME 1–{last_comp_me} Lengkap)" if is_partial else f"{curr_yr} (ME 1–{last_comp_me})",
+                                "Minggu Epid": int(len(s_comp)),
+                                "Jumlah Kes": int(round(float(s_comp.sum()))),
+                                f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_comp.sum()))),
+                                "Purata": round(float(s_comp.mean()), 2),
+                                "Median": round(float(s_comp.median()), 1),
+                                "SD": round(float(s_comp.std(ddof=1)), 2) if len(s_comp) > 1 else 0.0,
+                                "Minggu Puncak": f"{int(s_comp.max())} (ME {pk_mc:02d})",
+                            }
+                        )
+                    if is_partial and max_me_data > last_comp_me:
+                        s_ytd = df_mat.loc[df_mat["ME"] <= max_me_data, curr_yr].dropna()
+                        pk_my = int(df_mat.loc[s_ytd.idxmax(), "ME"])
+                        yr_sum_rows.append(
+                            {
+                                "Tahun": f"{curr_yr} (ME 1–{max_me_data}* YTD)",
+                                "Minggu Epid": int(len(s_ytd)),
+                                "Jumlah Kes": int(round(float(s_ytd.sum()))),
+                                f"Kumulatif ME 1–{last_comp_me}": int(round(float(s_comp.sum()))) if not s_comp.empty else 0,
+                                "Purata": round(float(s_ytd.mean()), 2),
+                                "Median": round(float(s_ytd.median()), 1),
+                                "SD": round(float(s_ytd.std(ddof=1)), 2) if len(s_ytd) > 1 else 0.0,
+                                "Minggu Puncak": f"{int(s_ytd.max())} (ME {pk_my:02d})",
+                            }
+                        )
+            st.markdown(df_to_styled_html_table(pd.DataFrame(yr_sum_rows)), unsafe_allow_html=True)
+
+        with au_c2:
+            st.markdown(f"**3️⃣ Top 10 Lokaliti Beban Kes Tertinggi ({curr_yr} YTD, N = {ytd_all_tot:,}):**")
+            df_curr_cases = info["df_upto"][info["df_upto"]["_ep_yr"] == curr_yr].copy()
+            if not df_curr_cases.empty and "Lokaliti (Alamat Semasa)" in df_curr_cases.columns:
+                parl_col = "Mukim/Zon (Alamat Semasa)" if "Mukim/Zon (Alamat Semasa)" in df_curr_cases.columns else None
+                top_lok_grp = (
+                    df_curr_cases.groupby("Lokaliti (Alamat Semasa)")
+                    .agg(
+                        Kes=("_ep_me", "size"),
+                        Parlimen=(
+                            (parl_col, lambda s: format_parlimen(s.dropna().iloc[0]) if not s.dropna().empty else "-")
+                            if parl_col
+                            else ("_ep_me", lambda _: "-")
+                        ),
+                    )
+                    .sort_values("Kes", ascending=False)
+                    .head(10)
+                    .reset_index()
+                )
+                top10_disp = pd.DataFrame(
+                    {
+                        "#": range(1, len(top_lok_grp) + 1),
+                        "Lokaliti": top_lok_grp["Lokaliti (Alamat Semasa)"].apply(clean_locality_display),
+                        "Parlimen": top_lok_grp["Parlimen"],
+                        f"Kes {curr_yr}": top_lok_grp["Kes"].astype(int),
+                        "% Daerah": (top_lok_grp["Kes"] / max(ytd_all_tot, 1) * 100.0).map(lambda v: f"{v:.1f}%"),
+                    }
+                )
+                st.markdown(df_to_styled_html_table(top10_disp), unsafe_allow_html=True)
+            else:
+                st.info("Tiada maklumat lokaliti tahun semasa.")
+
+            st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+            df_export_mat = df_mat.copy()
+            if ab is not None:
+                df_export_mat["MEAN"] = mean_ln
+                df_export_mat["MEDIAN"] = med_ln
+                df_export_mat["ALERT_LEVEL"] = alert_ln
+                df_export_mat["EPID_LEVEL"] = epid_ln
+            csv_mat_bytes = df_export_mat.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                label="📥 Muat Turun Jadual Matriks ME 1–53 & Garisan Alert/Epid (.CSV)",
+                data=csv_mat_bytes,
+                file_name=f"Keluk_Epidemik_Alert_Epid_PKD_{curr_yr}.csv",
+                mime="text/csv",
+                key=f"dl_dw_epid_alert_csv_{curr_yr}",
+                use_container_width=True,
+            )
+
+
+DENGUE_DELEGATE_STUB = (
+    "def read_raw_bytes(raw_bytes, file_name):\n"
+    "    return _PKD_DW_READ_RAW_BYTES(raw_bytes, file_name)\n\n"
+    "def load_data(uploaded_file):\n"
+    "    return _PKD_DW_READ_RAW_BYTES(uploaded_file.getvalue(), uploaded_file.name)\n\n"
+    "def load_historical_data():\n"
+    "    return _PKD_DW_LOAD_HIST()\n\n"
+    "def merge_datasets(df_hist, df_current):\n"
+    "    return _PKD_DW_MERGE(df_hist, df_current)\n"
+)
+
+
+def _apply_surveillance_2027_rollover_patches(src: str) -> str:
+    """Menjadikan SurveillanceWatch bebas tahun statik (2025/2026) untuk peralihan lancar ke 2027 dan seterusnya."""
+    src = src.replace(
+        '        "data_sejarah.csv",\n        "data_sejarah.xlsx",\n        "data_sejarah.xls",\n        "historical_data.csv",\n        "historical_data.xlsx",',
+        '        "survelan_sejarah.csv",\n        "survelan_sejarah.xlsx",\n        "survelan_sejarah.xls",',
+        1,
+    )
+
+    old_repo_branch = (
+        '                if parsed["kind"] == "enotis":\n'
+        '                    enotis_list.append(parsed["df"])\n'
+        '                else:\n'
+        '                    local_bundles.append(parsed["bundle"])\n'
+        '                loaded_names.append(fn)'
+    )
+    new_repo_branch = (
+        '                if parsed["kind"] == "enotis":\n'
+        '                    if parsed["df"] is not None and not parsed["df"].empty:\n'
+        '                        enotis_list.append(parsed["df"])\n'
+        '                        loaded_names.append(fn)\n'
+        '                else:\n'
+        '                    local_bundles.append(parsed["bundle"])\n'
+        '                    loaded_names.append(fn)'
+    )
+    if old_repo_branch in src:
+        src = src.replace(old_repo_branch, new_repo_branch, 1)
+
+    src = src.replace(
+        "if uploaded_files or base_enotis or base_local:",
+        "if uploaded_files:",
+        1,
+    )
+
+    helper_yr = (
+        'def _pkd_infer_wb_year(dt_ser, src_nm=""):\n'
+        '    try:\n'
+        '        if dt_ser is not None:\n'
+        '            v_yrs = pd.to_datetime(dt_ser, errors="coerce").dropna().dt.year\n'
+        '            v_yrs = v_yrs[(v_yrs >= 2018) & (v_yrs <= 2100)]\n'
+        '            if not v_yrs.empty:\n'
+        '                return int(v_yrs.mode().iloc[0])\n'
+        '    except Exception:\n'
+        '        pass\n'
+        '    m_y = re.search(r"(20\\d{2})", str(src_nm or ""))\n'
+        '    if m_y:\n'
+        '        return int(m_y.group(1))\n'
+        '    return int(get_today_malaysia().year)\n\n\n'
+    )
+    if "def detect_and_parse_sentinel_bytes(" in src and "def _pkd_infer_wb_year(" not in src:
+        src = src.replace(
+            "@st.cache_data(show_spinner=False)\ndef detect_and_parse_sentinel_bytes(",
+            helper_yr + "@st.cache_data(show_spinner=False)\ndef detect_and_parse_sentinel_bytes(",
+            1,
+        )
+
+    src = src.replace(
+        "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(2026)",
+        "yr_num = tkh_in.fillna(tkh_ac).fillna(tkh_on).dt.year.fillna(_pkd_infer_wb_year(tkh_in.fillna(tkh_ac).fillna(tkh_on), source_name))",
+    )
+    src = src.replace(
+        '"Epid_Tahun": t_b.dt.year.fillna(2026).values,',
+        '"Epid_Tahun": t_b.dt.year.fillna(_pkd_infer_wb_year(t_b, source_name)).values,',
+    )
+    src = src.replace(
+        '"Epid_Tahun": t_kej.fillna(t_tamat).dt.year.fillna(2026).astype(int).values,',
+        '"Epid_Tahun": t_kej.fillna(t_tamat).dt.year.fillna(_pkd_infer_wb_year(t_kej.fillna(t_tamat), source_name)).astype(int).values,',
+    )
+
+    old_ic_block = (
+        '            ages, agrps, gends = [], [], []\n'
+        '            for ic_n, raw_k in zip(df_p["IC_Norm"], df_p["No_KP"]):\n'
+        '                if len(ic_n) == 12 and not re.search(r"[A-Za-z]", str(raw_k)):\n'
+        '                    yy, mm, dd = int(ic_n[:2]), int(ic_n[2:4]), int(ic_n[4:6])\n'
+        '                    if 1 <= mm <= 12 and 1 <= dd <= 31:\n'
+        '                        byr = (2000 + yy) if yy <= 26 else (1900 + yy)\n'
+        '                        ag = 2026 - byr'
+    )
+    new_ic_block = (
+        '            _ref_yr_ic = _pkd_infer_wb_year(df_p.get("Tkh_Sampel"), file_name) if "_pkd_infer_wb_year" in globals() else int(get_today_malaysia().year)\n'
+        '            _yy_cut = _ref_yr_ic % 100\n'
+        '            ages, agrps, gends = [], [], []\n'
+        '            for ic_n, raw_k in zip(df_p["IC_Norm"], df_p["No_KP"]):\n'
+        '                if len(ic_n) == 12 and not re.search(r"[A-Za-z]", str(raw_k)):\n'
+        '                    yy, mm, dd = int(ic_n[:2]), int(ic_n[2:4]), int(ic_n[4:6])\n'
+        '                    if 1 <= mm <= 12 and 1 <= dd <= 31:\n'
+        '                        byr = (2000 + yy) if yy <= _yy_cut else (1900 + yy)\n'
+        '                        ag = max(_ref_yr_ic - byr, 0)'
+    )
+    src = src.replace(old_ic_block, new_ic_block, 1)
+
+    old_kl_top = (
+        '    sh_2026 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" in k_up and "KUALA LUMPUR" in k_up), None)\n'
+        '    sh_2025 = next((orig_s for k_up, orig_s in sh_map.items() if "2026" not in k_up and "KUALA LUMPUR" in k_up), None)\n'
+        '    if sh_2026 is not None or sh_2025 is not None:'
+    )
+    new_kl_top = (
+        '    _kl_yeared, _kl_plain = [], []\n'
+        '    for _k_up, _orig_s in sh_map.items():\n'
+        '        if "KUALA LUMPUR" in _k_up:\n'
+        '            _m_sh_yr = re.search(r"(20\\d{2})", _k_up)\n'
+        '            if _m_sh_yr:\n'
+        '                _kl_yeared.append((int(_m_sh_yr.group(1)), _orig_s))\n'
+        '            else:\n'
+        '                _kl_plain.append(_orig_s)\n'
+        '    _kl_yeared.sort(key=lambda x: x[0], reverse=True)\n'
+        '    _m_fn_yr = re.search(r"(20\\d{2})", str(file_name or ""))\n'
+        '    _def_fn_yr = int(_m_fn_yr.group(1)) if _m_fn_yr else int(get_today_malaysia().year)\n'
+        '    if _kl_yeared:\n'
+        '        _cur_kl_yr, sh_2026 = _kl_yeared[0]\n'
+        '        if len(_kl_yeared) >= 2:\n'
+        '            _prev_kl_yr, sh_2025 = _kl_yeared[1]\n'
+        '        elif _kl_plain:\n'
+        '            _prev_kl_yr, sh_2025 = _cur_kl_yr - 1, _kl_plain[0]\n'
+        '        else:\n'
+        '            _prev_kl_yr, sh_2025 = _cur_kl_yr - 1, None\n'
+        '    elif _kl_plain:\n'
+        '        _cur_kl_yr, sh_2026 = _def_fn_yr, _kl_plain[0]\n'
+        '        _prev_kl_yr, sh_2025 = (_def_fn_yr - 1, _kl_plain[1]) if len(_kl_plain) >= 2 else (_def_fn_yr - 1, None)\n'
+        '    else:\n'
+        '        _cur_kl_yr, _prev_kl_yr, sh_2026, sh_2025 = _def_fn_yr, _def_fn_yr - 1, None, None\n'
+        '    if sh_2026 is not None or sh_2025 is not None:'
+    )
+    src = src.replace(old_kl_top, new_kl_top, 1)
+    src = src.replace(
+        "        df_c26 = _parse_master_sheet(sh_2026, 2026)\n        df_c25 = _parse_master_sheet(sh_2025, 2025)",
+        "        df_c26 = _parse_master_sheet(sh_2026, _cur_kl_yr)\n        df_c25 = _parse_master_sheet(sh_2025, _prev_kl_yr)",
+        1,
+    )
+
+    src = src.replace('_v="v2_sentinel_2026"', '_v="v4_sentinel_2027_ready"', 1)
+    src = src.replace('_cache_v="v9_tamat_due_28nov"', '_cache_v="v11_2027_rollover_ready"', 1)
+
+    ui_swaps = [
+        ("Indikator POA CDC 2026", "Indikator POA CDC"),
+        ("Indikator POA Survelan 2026", "Indikator POA Survelan"),
+        ("POA Cawangan Survelan 2026", "POA Cawangan Survelan"),
+        ("POA CDC 2026", "POA CDC"),
+        ("POA Survelan 2026", "POA Survelan"),
+        ("Pelan Tindakan 2026", "Pelan Tindakan"),
+        ("RETEN SENTINEL 2026.xlsx", "RETEN SENTINEL (Tahun Semasa).xlsx"),
+        ("RETEN SENTINEL ILI & AGE JKWPKL&P 2026.xlsx", "RETEN SENTINEL ILI & AGE JKWPKL&P.xlsx"),
+        ("Paras Alert Sejarah 2025", "Paras Alert Sejarah (Tahun Sebelum)"),
+        ("Ambang Alert 2025", "Ambang Alert Sejarah"),
+        ("Paras Alert Keseluruhan 2025", "Paras Alert Keseluruhan (Sejarah)"),
+        ("Paras Alert/Action Sejarah 2025", "Paras Alert/Action Sejarah"),
+        ("Alert 2025 (+1SD)", "Alert Sejarah (+1SD)"),
+        ("Action 2025 (+2SD)", "Action Sejarah (+2SD)"),
+        ("Paras Alert AGE 2025", "Paras Alert AGE (Sejarah)"),
+        ("Paras Action AGE 2025", "Paras Action AGE (Sejarah)"),
+        ("(2025–2026)", "(Multi-Tahun)"),
+    ]
+    for old_s, new_s in ui_swaps:
+        src = src.replace(old_s, new_s)
+
+    return src
+
+
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v7_epid_alert_curve_live"):
-    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja dengan Keluk Alert/Epid Daerah & sokongan 2027+."""
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v9_native_zero_triple_quote"):
+    """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja tanpa blok string bersarang."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
 
+    # Halang listener lama di dalam skrip anak daripada membuka gelembung di atas kanvas graf Plotly
+    src = src.replace("target.closest('[data-testid=\"stPlotlyChart\"]')", "null")
+
     if os.path.basename(filepath) == DENGUE_FILE_PATH:
-        # 1. Suntik enjin sejarah multi-fail, kalendar Epid KKM (Ahad–Sabtu) & Keluk Alert/Epid 5-Tahun
         pat_hist = re.compile(
             r"(?:@st\.cache_data[^\n]*\n)?def read_raw_bytes\(raw_bytes,\s*file_name\):.*?(?=\ndef parse_address\(address\):)",
             re.DOTALL,
         )
         if pat_hist.search(src):
-            src = pat_hist.sub(lambda _: DENGUE_HIST_PATCH_BLOCK, src, count=1)
+            src = pat_hist.sub(lambda _: DENGUE_DELEGATE_STUB, src, count=1)
 
-        # 2. Paparkan Keluk Epidemik Daerah, Garisan Alert & Epid di Workspace 1 (tepat di bawah jadual STATUS WABAK)
         pat_gps_hook = re.compile(
             r"(^([ \t]*)# --- PETA INTERAKTIF KLUSTER & HOTSPOT GPS MALAYSIA[^\n]*\n)",
             re.MULTILINE,
         )
-        call_stmt = "render_district_epid_alert_curve_section(df, active_rep_ts, data_ref_date)"
+        call_stmt = "_PKD_DW_RENDER_EPID_CURVE(df, active_rep_ts, data_ref_date, globals())"
         if pat_gps_hook.search(src) and call_stmt not in src:
             src = pat_gps_hook.sub(
                 lambda m: f"{m.group(2)}{call_stmt}\n\n{m.group(1)}",
                 src,
                 count=1,
             )
-(Note: _patch_ver is bumped to "v7_epid_alert_curve_live" so Streamlit Cloud immediately clears the cached compilation and displays the District Weekly Epidemic Curve, Alert Line & Epid Line right between STATUS WABAK (DENGGI) and the GPS Map.)
+
+        old_slider = (
+            '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
+            '                                if yr_state_key not in st.session_state:\n'
+            '                                    st.session_state[yr_state_key] = (min_yr_plot, max_yr_plot)'
+        )
+        new_slider = (
+            '                                yr_state_key = f"yr_slider_{pilihan_lokaliti}"\n'
+            '                                yr_bounds_key = f"_yr_bounds_{pilihan_lokaliti}"\n'
+            '                                if (yr_state_key not in st.session_state) or (st.session_state.get(yr_bounds_key) != (min_yr_plot, max_yr_plot)):\n'
+            '                                    st.session_state[yr_state_key] = (min_yr_plot, max_yr_plot)\n'
+            '                                    st.session_state[yr_bounds_key] = (min_yr_plot, max_yr_plot)'
+        )
+        if old_slider in src:
+            src = src.replace(old_slider, new_slider, 1)
+
+        src = src.replace(
+            '"Seret Julat Tahun (2021 hingga 2026):"',
+            'f"Seret Julat Tahun ({min_yr_plot} hingga {max_yr_plot}):"',
+        )
+        src = src.replace(
+            'sub_str="Pernah lewat sebelum ini (2021–2026)",',
+            'sub_str=f"Pernah lewat sebelum ini (Sejarah–{target_yr_disp})",',
+        )
+        src = src.replace(
+            "kekerapan episod wabak (2021–2026)",
+            "kekerapan episod wabak (Sejarah Multi-Tahun)",
+        )
+
+    elif os.path.basename(filepath) == SURVELAN_FILE_PATH:
+        src = _apply_surveillance_2027_rollover_patches(src)
+
+    return compile(src, filepath, "exec")
+
+
+# =========================================================
+# PORTAL TOOLTIP TERAPUNG BERSEPADU (CHART-SAFE V3 — SIFAR LINDUNG GRAF)
+# =========================================================
+components.html(
+    """
+    <script>
+    (function() {
+        const doc = window.parent.document;
+        const win = window.parent;
+
+        const legacyPortal = doc.getElementById('dw-global-tooltip-portal');
+        if (legacyPortal) {
+            legacyPortal.remove();
+        }
+
+        let styleEl = doc.getElementById('dw-portal-style-v3');
+        if (!styleEl) {
+            styleEl = doc.createElement('style');
+            styleEl.id = 'dw-portal-style-v3';
+            styleEl.textContent = `
+                .ai-graph-info-strip {
+                    cursor: default !important;
+                }
+                .ai-graph-info-strip .ai-card-pill {
+                    cursor: pointer !important;
+                    transition: background-color 0.18s ease, color 0.18s ease !important;
+                }
+                .ai-graph-info-strip .ai-card-pill:hover {
+                    background-color: #0284c7 !important;
+                    color: #ffffff !important;
+                }
+                @media print {
+                    #dw-global-tooltip-portal-v3 { display: none !important; }
+                }
+                #dw-global-tooltip-portal-v3 {
+                    position: fixed;
+                    z-index: 2147483647;
+                    pointer-events: auto;
+                    width: 440px;
+                    max-width: 92vw;
+                    max-height: 74vh;
+                    overflow-y: auto;
+                    overscroll-behavior: contain;
+                    scrollbar-width: thin;
+                    scrollbar-color: #38bdf8 rgba(255, 255, 255, 0.12);
+                    background: rgba(15, 23, 42, 0.97);
+                    backdrop-filter: blur(22px) saturate(180%);
+                    -webkit-backdrop-filter: blur(22px) saturate(180%);
+                    color: #f8fafc;
+                    padding: 15px 17px 16px 17px;
+                    border-radius: 14px;
+                    box-shadow: 0 22px 48px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(125, 211, 252, 0.36);
+                    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+                    font-size: 0.82rem;
+                    line-height: 1.5;
+                    text-align: left;
+                    opacity: 0;
+                    visibility: hidden;
+                    transform: translateY(4px);
+                    transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+                }
+                #dw-global-tooltip-portal-v3::-webkit-scrollbar { width: 7px; }
+                #dw-global-tooltip-portal-v3::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.08); border-radius: 8px; }
+                #dw-global-tooltip-portal-v3::-webkit-scrollbar-thumb { background: #38bdf8; border-radius: 8px; }
+                #dw-global-tooltip-portal-v3.dw-visible {
+                    opacity: 1;
+                    visibility: visible;
+                    transform: translateY(0);
+                }
+                #dw-global-tooltip-portal-v3 .dw-portal-close-bar {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: center;
+                    font-size: 0.71rem;
+                    color: #94a3b8;
+                    margin-bottom: 6px;
+                    padding-bottom: 4px;
+                    border-bottom: 1px dashed rgba(148, 163, 184, 0.25);
+                }
+                #dw-global-tooltip-portal-v3 .dw-portal-close-btn {
+                    background: rgba(255, 255, 255, 0.12);
+                    color: #e2e8f0;
+                    border: none;
+                    border-radius: 6px;
+                    padding: 1px 7px;
+                    font-size: 0.75rem;
+                    font-weight: 700;
+                    cursor: pointer;
+                }
+                #dw-global-tooltip-portal-v3 .dw-portal-close-btn:hover {
+                    background: rgba(239, 68, 68, 0.75);
+                    color: #ffffff;
+                }
+                #dw-global-tooltip-portal-v3 .tooltip-title {
+                    font-size: 0.92rem;
+                    font-weight: 700;
+                    color: #7dd3fc;
+                    margin-bottom: 6px;
+                    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+                    padding-bottom: 5px;
+                }
+                #dw-global-tooltip-portal-v3 .tooltip-section { margin-bottom: 7px; }
+                #dw-global-tooltip-portal-v3 .tooltip-formula {
+                    background-color: rgba(255, 255, 255, 0.10);
+                    padding: 6px 9px;
+                    border-radius: 7px;
+                    font-family: 'JetBrains Mono', monospace;
+                    font-size: 0.78rem;
+                    color: #fde68a;
+                    margin: 4px 0 6px 0;
+                }
+                #dw-global-tooltip-portal-v3 .tooltip-current {
+                    background-color: rgba(56, 189, 248, 0.18);
+                    border-left: 3px solid #38bdf8;
+                    padding: 7px 9px;
+                    border-radius: 5px;
+                    margin-top: 6px;
+                    color: #e0f2fe;
+                }
+            `;
+            doc.head.appendChild(styleEl);
+        }
+
+        let portal = doc.getElementById('dw-global-tooltip-portal-v3');
+        if (!portal) {
+            portal = doc.createElement('div');
+            portal.id = 'dw-global-tooltip-portal-v3';
+            doc.body.appendChild(portal);
+        }
+
+        win._dwTooltipPortalBound = true;
+
+        if (typeof win._dwPortalV3Cleanup === 'function') {
+            win._dwPortalV3Cleanup();
+        }
+
+        let activeHost = null;
+        let pinnedHost = null;
+        let hideTimer = null;
+
+        function clearHideTimer() {
+            if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        }
+        function hidePortalNow() {
+            clearHideTimer();
+            if (portal) portal.classList.remove('dw-visible');
+            activeHost = null;
+            pinnedHost = null;
+        }
+        function scheduleHidePortal() {
+            if (pinnedHost) return;
+            clearHideTimer();
+            hideTimer = setTimeout(() => {
+                if (pinnedHost) return;
+                if (portal && portal.matches(':hover')) return;
+                if (activeHost && activeHost.matches(':hover')) return;
+                hidePortalNow();
+            }, 220);
+        }
+
+        function positionPortalSmart(anchorRect, placeMode) {
+            const pad = 14;
+            const gap = 12;
+            const pWidth = Math.min(440, win.innerWidth - pad * 2);
+            portal.style.width = pWidth + 'px';
+
+            const pRect = portal.getBoundingClientRect();
+            const pHeight = Math.min(pRect.height || 260, win.innerHeight * 0.74);
+
+            if (placeMode === 'above-strip') {
+                let left = anchorRect.right - pWidth;
+                if (left + pWidth > win.innerWidth - pad) left = win.innerWidth - pWidth - pad;
+                if (left < pad) left = pad;
+
+                let top = anchorRect.top - pHeight - 10;
+                if (top < pad) {
+                    top = pad;
+                    left = (anchorRect.left > win.innerWidth * 0.5) ? pad : Math.max(pad, win.innerWidth - pWidth - pad);
+                }
+                portal.style.left = Math.round(left) + 'px';
+                portal.style.top = Math.round(top) + 'px';
+                return;
+            }
+
+            if (placeMode === 'kpi') {
+                let left = anchorRect.left;
+                if (left + pWidth > win.innerWidth - pad) left = win.innerWidth - pWidth - pad;
+                if (left < pad) left = pad;
+
+                let top = anchorRect.bottom + 8;
+                if (top + pHeight > win.innerHeight - pad) {
+                    top = Math.max(pad, anchorRect.top - pHeight - 8);
+                }
+                portal.style.left = Math.round(left) + 'px';
+                portal.style.top = Math.round(top) + 'px';
+                return;
+            }
+
+            const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+            const isLeftColumn = anchorCenterX < (win.innerWidth * 0.52);
+            let left = isLeftColumn ? (anchorRect.right + gap) : (anchorRect.left - pWidth - gap);
+            if (left + pWidth > win.innerWidth - pad) left = win.innerWidth - pWidth - pad;
+            if (left < pad) left = pad;
+
+            let top = anchorRect.top;
+            if (top + pHeight > win.innerHeight - pad) top = win.innerHeight - pHeight - pad;
+            if (top < pad) top = pad;
+
+            portal.style.left = Math.round(left) + 'px';
+            portal.style.top = Math.round(top) + 'px';
+        }
+
+        function renderBubbleIntoPortal(hostEl, bubbleEl, placeMode, pinMode) {
+            clearHideTimer();
+            if (pinMode) pinnedHost = hostEl;
+            if (activeHost !== hostEl || pinMode) {
+                activeHost = hostEl;
+                const pinTag = pinnedHost ? '📌 Dipin (Skrol senarai penuh)' : '↕️ Arah kursor ke sini & skrol untuk baca penuh';
+                portal.innerHTML =
+                    '<div class="dw-portal-close-bar">' +
+                    '<span>' + pinTag + '</span>' +
+                    '<button type="button" class="dw-portal-close-btn" title="Tutup">✕</button>' +
+                    '</div>' +
+                    bubbleEl.innerHTML;
+                portal.scrollTop = 0;
+                portal.classList.add('dw-visible');
+                const closeBtn = portal.querySelector('.dw-portal-close-btn');
+                if (closeBtn) {
+                    closeBtn.addEventListener('click', function(ev) {
+                        ev.stopPropagation();
+                        hidePortalNow();
+                    });
+                }
+            }
+            positionPortalSmart(hostEl.getBoundingClientRect(), placeMode);
+        }
+
+        function resolveTargetBubble(target) {
+            if (!target || !target.closest) return null;
+
+            if (target.closest('[data-testid="stPlotlyChart"]')) {
+                return { isChartCanvas: true };
+            }
+
+            const kpiCard = target.closest('.metric-hover-card');
+            if (kpiCard) {
+                const b = kpiCard.querySelector('.metric-tooltip-bubble');
+                if (b) return { host: kpiCard, bubble: b, mode: 'kpi' };
+            }
+
+            const cntCell = target.closest('.sw-cnt-link');
+            if (cntCell) {
+                const b = cntCell.querySelector('.ai-tooltip-bubble');
+                if (b) return { host: cntCell, bubble: b, mode: 'side' };
+            }
+
+            const stripEl = target.closest('.ai-graph-info-strip');
+            if (stripEl) {
+                const pillEl = target.closest('.ai-card-pill');
+                if (pillEl) {
+                    const b = stripEl.querySelector('.ai-tooltip-bubble');
+                    if (b) return { host: pillEl, bubble: b, mode: 'above-strip' };
+                }
+                return null;
+            }
+
+            const swStripBadge = target.closest('.sw-strip-badge-trigger');
+            if (swStripBadge) {
+                const b = swStripBadge.querySelector('.ai-tooltip-bubble');
+                if (b) return { host: swStripBadge, bubble: b, mode: 'above-strip' };
+            }
+
+            const aiCard = target.closest('.ai-hover-card');
+            if (aiCard) {
+                const b = aiCard.querySelector('.ai-tooltip-bubble');
+                if (b) return { host: aiCard, bubble: b, mode: 'side' };
+            }
+
+            return null;
+        }
+
+        function onDocMouseOver(e) {
+            if (e.target === portal || portal.contains(e.target)) {
+                clearHideTimer();
+                return;
+            }
+            const found = resolveTargetBubble(e.target);
+            if (found && found.isChartCanvas) {
+                if (!pinnedHost) hidePortalNow();
+                return;
+            }
+            if (pinnedHost) return;
+            if (found && found.bubble) {
+                renderBubbleIntoPortal(found.host, found.bubble, found.mode, false);
+            } else if (activeHost) {
+                scheduleHidePortal();
+            }
+        }
+
+        function onDocClick(e) {
+            if (e.target && (e.target === portal || portal.contains(e.target))) return;
+            const pinTarget = e.target && e.target.closest
+                ? e.target.closest('.sw-cnt-link, .metric-hover-card, .ai-graph-info-strip .ai-card-pill, .sw-strip-badge-trigger')
+                : null;
+            if (pinTarget) {
+                const found = resolveTargetBubble(pinTarget);
+                if (found && found.bubble) {
+                    renderBubbleIntoPortal(found.host, found.bubble, found.mode, true);
+                    return;
+                }
+            }
+            if (pinnedHost || (e.target && (e.target.closest('[data-baseweb="tab"]') || e.target.closest('button:not(.dw-portal-close-btn)')))) {
+                hidePortalNow();
+            }
+        }
+
+        function onWinScroll(e) {
+            if (pinnedHost) return;
+            if (e && e.target && (e.target === portal || (portal && portal.contains(e.target)))) return;
+            hidePortalNow();
+        }
+
+        portal.addEventListener('mouseenter', clearHideTimer);
+        portal.addEventListener('mouseleave', scheduleHidePortal);
+        doc.addEventListener('mouseover', onDocMouseOver, true);
+        doc.addEventListener('mouseleave', scheduleHidePortal, true);
+        doc.addEventListener('click', onDocClick, true);
+        win.addEventListener('scroll', onWinScroll, true);
+
+        win._dwPortalV3Cleanup = function() {
+            portal.removeEventListener('mouseenter', clearHideTimer);
+            portal.removeEventListener('mouseleave', scheduleHidePortal);
+            doc.removeEventListener('mouseover', onDocMouseOver, true);
+            doc.removeEventListener('mouseleave', scheduleHidePortal, true);
+            doc.removeEventListener('click', onDocClick, true);
+            win.removeEventListener('scroll', onWinScroll, true);
+        };
+    })();
+    </script>
+    """,
+    height=0,
+)
 
 # =========================================================
 # GAYA CSS COMMAND HUB & BAR NAVIGASI DOCKED ATAS
@@ -1420,10 +2885,6 @@ st.markdown(
     }
 
     .pkd-hub-hero {
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: center !important;
-        justify-content: center !important;
         background:
             radial-gradient(circle at 12% 20%, rgba(14, 165, 233, 0.16), transparent 44%),
             radial-gradient(circle at 88% 20%, rgba(16, 185, 129, 0.18), transparent 44%),
@@ -1434,14 +2895,12 @@ st.markdown(
         border-radius: 26px;
         padding: 28px 28px 22px 28px;
         box-shadow: 0 22px 54px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 1);
-        text-align: center !important;
+        text-align: center;
         margin-bottom: 16px;
     }
     .pkd-hub-eyebrow {
-        display: inline-flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        width: fit-content !important;
+        display: inline-flex;
+        align-items: center;
         gap: 8px;
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.72rem;
@@ -1452,7 +2911,7 @@ st.markdown(
         border: 1px solid rgba(14, 165, 233, 0.3);
         padding: 5px 14px;
         border-radius: 999px;
-        margin: 0 auto 10px auto !important;
+        margin-bottom: 10px;
     }
     .pkd-hub-dot {
         width: 8px;
@@ -1463,27 +2922,20 @@ st.markdown(
         animation: hubPulseGreen 2s infinite;
     }
     .pkd-hub-title {
-        display: block !important;
-        width: 100% !important;
-        text-align: center !important;
         font-family: 'Plus Jakarta Sans', sans-serif;
         font-size: 2.0rem;
         font-weight: 800;
         background: linear-gradient(95deg, #0369a1 0%, #1e3a8a 42%, #065f46 72%, #059669 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
-        margin: 0 auto 8px auto !important;
-        line-height: 1.22;
+        margin: 0 0 6px 0;
+        line-height: 1.2;
     }
     .pkd-hub-sub {
-        display: block !important;
-        width: 100% !important;
-        max-width: 880px !important;
-        text-align: center !important;
         font-size: 0.92rem;
         color: #475569;
-        margin: 0 auto !important;
-        line-height: 1.5;
+        max-width: 880px;
+        margin: 0 auto;
     }
 
     .pkd-5slot-panel {
@@ -1606,12 +3058,14 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
 
 
 # =========================================================
 # KOMPONEN UI: SENARAI SEMAK 5-SLOT & BAR NAVIGASI ATAS
 # =========================================================
+st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
+
+
 def build_5slot_master_checklist_html(vault: dict) -> str:
     by_slot = {
         "dengue_edenggi": [],
@@ -1825,6 +3279,7 @@ def render_command_hub():
     today_my = get_today_malaysia()
     iso_wk = int(today_my.isocalendar().week)
 
+    # Bersihkan pemasa HUD SurveillanceWatch jika pengguna kembali ke Hub
     components.html(
         """
         <script>
@@ -1849,6 +3304,7 @@ def render_command_hub():
         unsafe_allow_html=True,
     )
 
+    # Bar Tetapan Pantas & Kotak Universal 5-File Smart Dropzone
     opt_c1, opt_c2 = st.columns([2.6, 1.0])
     with opt_c1:
         auto_go = st.toggle(
@@ -1906,7 +3362,7 @@ def render_command_hub():
             f'<span style="background:#dcfce7;color:#166534;border:1px solid #86efac;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">✅ DATA AKTIF ({dw_info["n_files"]} Fail)</span>'
             if dw_info["ready"]
             else (
-                f'<span style="background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">🗄️ ARKIB ({html.escape(str(hist_fn))}) SEDIA • STANDBY</span>'
+                '<span style="background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">🗄️ ARKIB ({html.escape(str(hist_fn))}) SEDIA • STANDBY</span>'
                 if has_repo_hist
                 else '<span style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;padding:3px 11px;border-radius:999px;font-size:0.72rem;font-weight:800;">⏳ MOD SEDIA (STANDBY)</span>'
             )
@@ -1926,7 +3382,7 @@ def render_command_hub():
                 <div class="pkd-portal-kpis">
                     <div class="pkd-mini-kpi">
                         <div class="pkd-mini-kpi-val">{f"{dw_info['n_rows']:,}" if dw_info['ready'] else "-"}</div>
-                        <div class="pkd-mini-kpi-lbl">Rekod Harian ({dw_info['ref_date']})</div>
+                        <div class="pkd-mini-kpi-lbl">Rekod e-Denggi ({dw_info['ref_date']})</div>
                     </div>
                     <div class="pkd-mini-kpi">
                         <div class="pkd-mini-kpi-val" style="color:{'#dc2626' if dw_info['n_active_wabak'] > 0 else '#0f172a'};">{dw_info['n_active_wabak'] if dw_info['ready'] else "-"}</div>
@@ -1995,6 +3451,7 @@ def render_command_hub():
             use_container_width=True,
         )
 
+    # Butang pencetus tersembunyi supaya keseluruhan kad portal boleh diklik terus
     st.button("HUB_JUMP_dengue", key="hub_jump_trigger_dw", on_click=switch_active_unit, args=(UNIT_DENGUE,))
     st.button("HUB_JUMP_survelan", key="hub_jump_trigger_sw", on_click=switch_active_unit, args=(UNIT_SURVELAN,))
     components.html(
@@ -2033,6 +3490,7 @@ def render_command_hub():
         height=0,
     )
 
+    # --- PANEL EKSEKUTIF MERENTAS UNIT: BILIK GERAKAN DAERAH & AUDIT AKTA 342 ---
     if dw_info["ready"] and sw_info["ready"]:
         st.markdown("---")
         st.subheader("🏛️ Ringkasan Eksekutif Merentas Unit — Bilik Gerakan Daerah (Vektor × Survelan & CDC)")
@@ -2098,6 +3556,7 @@ def run_child_dashboard(target_unit: str):
         )
         return
 
+    # Pasang pemintas fail pintar sebelum menjalankan modul anak
     st.file_uploader = _pkd_vault_aware_file_uploader
     st._sw_orig_file_uploader = _pkd_vault_aware_file_uploader
 
@@ -2108,9 +3567,12 @@ def run_child_dashboard(target_unit: str):
             "__name__": f"__pkd_{target_unit}_mod__",
             "__file__": os.path.abspath(target_file),
             "__builtins__": __builtins__,
+            "_PKD_DW_READ_RAW_BYTES": pkd_dw_read_raw_bytes,
+            "_PKD_DW_LOAD_HIST": pkd_dw_load_historical_data,
+            "_PKD_DW_MERGE": pkd_dw_merge_datasets,
+            "_PKD_DW_RENDER_EPID_CURVE": pkd_dw_render_epid_alert_curve,
         }
         exec(code_obj, mod_globals)
-        # Suntik semula CSS penjajaran tengah selepas <style> modul anak supaya kekal di tengah
         st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
     except Exception as exc:
         st.error(f"Ralat semasa memuatkan modul {unit_title}: {exc}")
@@ -2130,3 +3592,4 @@ elif active_unit_now == UNIT_SURVELAN:
 else:
     render_command_hub()
     st.session_state["_pkd_last_rendered_unit"] = UNIT_HUB
+
