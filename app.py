@@ -4,6 +4,9 @@ import json
 import os
 import re
 from datetime import datetime
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+import matplotlib.patches as mpatches
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -1337,6 +1340,402 @@ def compute_district_epid_thresholds(df: pd.DataFrame, active_rep_ts: pd.Timesta
     }
 
 
+@st.cache_data(show_spinner=False)
+def pkd_build_epid_curve_whatsapp_png(
+    df_mat_records: tuple,
+    mat_cols: tuple,
+    curr_yr: int,
+    selected_overlay_yrs: tuple,
+    ab_tuple: tuple,
+    base_span_txt: str,
+    plot_end_me: int,
+    max_me_data: int,
+    is_partial: bool,
+    hide_partial_wk: bool,
+    partial_days_count: int,
+    partial_date_span_str: str,
+    partial_me_cases: int,
+    show_med_zones: bool,
+    eval_scope_lbl: str,
+    eval_tot: int,
+    ytd_all_tot: int,
+    eval_mean: float,
+    pk_me: int,
+    pk_val: int,
+    last_ev_me: int,
+    last_ev_val: int,
+    n_ge_alert: int,
+    n_ge_epid: int,
+    rep_date_str: str,
+) -> bytes:
+    """Menjana imej PNG resolusi tinggi (3K High-DPI 3240x1980 px) Keluk Epidemik Daerah & Garisan Alert/Epid untuk WhatsApp."""
+    df_mat = pd.DataFrame(list(df_mat_records), columns=list(mat_cols))
+    ab = dict(ab_tuple) if ab_tuple else None
+
+    fig = Figure(figsize=(13.5, 8.25), dpi=240, facecolor="#F8FAFC")
+    canvas = FigureCanvasAgg(fig)
+
+    # 1. Jalur Tajuk Eksekutif Atas
+    ax_hdr = fig.add_axes([0.025, 0.885, 0.95, 0.092])
+    ax_hdr.set_axis_off()
+    hdr_box = mpatches.FancyBboxPatch(
+        (0, 0),
+        1,
+        1,
+        boxstyle="round,pad=0.008,rounding_size=0.022",
+        facecolor="#0F172A",
+        edgecolor="#1E3A8A",
+        linewidth=1.5,
+        transform=ax_hdr.transAxes,
+    )
+    ax_hdr.add_patch(hdr_box)
+    ax_hdr.text(
+        0.020,
+        0.65,
+        f"KELUK EPIDEMIK MINGGUAN DENGGI, GARISAN AMARAN (ALERT) & WABAK (EPID) — {curr_yr}",
+        fontsize=12.8,
+        fontweight="bold",
+        color="#FFFFFF",
+        va="center",
+        ha="left",
+        fontfamily="DejaVu Sans",
+    )
+    sub_hdr = (
+        f"Baseline 5-Tahun: {base_span_txt}"
+        + (f" (N = {ab['n_weeks']} Minggu Epid)" if ab else "")
+        + f"   |   Skop Graf {curr_yr}: {eval_scope_lbl} (Kumulatif: {eval_tot:,} kes)"
+        + f"   |   Setakat: {rep_date_str}"
+    )
+    ax_hdr.text(
+        0.020,
+        0.24,
+        sub_hdr,
+        fontsize=9.1,
+        color="#BAE6FD",
+        va="center",
+        ha="left",
+        fontfamily="DejaVu Sans",
+    )
+    ax_hdr.text(
+        0.982,
+        0.50,
+        "DENGUEWATCH\nBILIK GERAKAN PKD",
+        fontsize=8.2,
+        fontweight="bold",
+        color="#38BDF8",
+        va="center",
+        ha="right",
+        fontfamily="DejaVu Sans",
+    )
+
+    # 2. Baris 4 Kad Ringkasan KPI Ambang
+    ax_kpi = fig.add_axes([0.025, 0.752, 0.95, 0.114])
+    ax_kpi.set_axis_off()
+
+    if ab is not None:
+        mean_ln = ab["mean_round"]
+        med_ln = ab["median_round"]
+        alert_ln = ab["alert_round"]
+        epid_ln = ab["epid_round"]
+        if last_ev_val >= epid_ln:
+            st_col, st_lbl = "#DC2626", f"ME{last_ev_me:02d}: {last_ev_val} kes (ZON EPID)"
+        elif last_ev_val >= alert_ln:
+            st_col, st_lbl = "#D97706", f"ME{last_ev_me:02d}: {last_ev_val} kes (ZON ALERT)"
+        else:
+            st_col, st_lbl = "#059669", f"ME{last_ev_me:02d}: {last_ev_val} kes (Bawah Alert)"
+
+        kpi_specs = [
+            (
+                f"GARISAN PURATA / MEAN ({base_span_txt})",
+                f"{mean_ln} kes / minggu",
+                f"Tepat: {ab['mean_exact']:.2f}  •  Median: {med_ln}  •  N = {ab['n_weeks']} ME",
+                "#475569",
+                "#F1F5F9",
+            ),
+            (
+                "GARISAN AMARAN / ALERT (+1 SD)",
+                f"{alert_ln} kes / minggu",
+                f"Tepat: {ab['alert_exact']:.2f}  ({ab['mean_exact']:.2f} + 1SD {ab['sd_exact']:.2f})",
+                "#D97706",
+                "#FFFBEB",
+            ),
+            (
+                "GARISAN WABAK / EPID (+2 SD)",
+                f"{epid_ln} kes / minggu",
+                f"Tepat: {ab['epid_exact']:.2f}  ({ab['mean_exact']:.2f} + 2SD {ab['sd2_exact']:.2f})",
+                "#DC2626",
+                "#FEF2F2",
+            ),
+            (
+                f"AUDIT AMBANG {curr_yr} ({eval_scope_lbl.upper()})",
+                f"{n_ge_alert} Mgu ≥ Alert  |  {n_ge_epid} ≥ Epid",
+                f"Puncak ME{pk_me:02d}: {pk_val} kes  •  {st_lbl}",
+                st_col,
+                "#F0FDF4" if st_col == "#059669" else ("#FFFBEB" if st_col == "#D97706" else "#FEF2F2"),
+            ),
+        ]
+    else:
+        mean_ln = med_ln = alert_ln = epid_ln = None
+        kpi_specs = [
+            ("BASELINE SEJARAH", "Tiada Arkib", "Muat naik data sejarah 5 tahun", "#64748B", "#F8FAFC"),
+            (f"KUMULATIF {curr_yr}", f"{eval_tot:,} kes", f"YTD Penuh: {ytd_all_tot:,} kes", "#0284C7", "#F0F9FF"),
+            (f"PURATA MINGGUAN {curr_yr}", f"{eval_mean:.1f} kes/mgu", eval_scope_lbl, "#0369A1", "#F0F9FF"),
+            (f"PUNCAK MINGGUAN {curr_yr}", f"{pk_val} kes (ME {pk_me:02d})", f"Terkini ME {last_ev_me:02d}: {last_ev_val} kes", "#1E3A8A", "#EEF2FF"),
+        ]
+
+    card_w = 0.241
+    gap_w = (1.0 - 4 * card_w) / 3.0
+    for idx_k, (k_lbl, k_val, k_sub, k_accent, k_bg) in enumerate(kpi_specs):
+        x0 = idx_k * (card_w + gap_w)
+        c_box = mpatches.FancyBboxPatch(
+            (x0, 0.04),
+            card_w,
+            0.92,
+            boxstyle="round,pad=0.006,rounding_size=0.025",
+            facecolor=k_bg,
+            edgecolor="#CBD5E1",
+            linewidth=1.0,
+            transform=ax_kpi.transAxes,
+        )
+        ax_kpi.add_patch(c_box)
+        stripe = mpatches.FancyBboxPatch(
+            (x0, 0.06),
+            0.0055,
+            0.88,
+            boxstyle="square,pad=0",
+            facecolor=k_accent,
+            edgecolor="none",
+            transform=ax_kpi.transAxes,
+        )
+        ax_kpi.add_patch(stripe)
+        ax_kpi.text(
+            x0 + 0.014,
+            0.78,
+            k_lbl,
+            fontsize=7.3,
+            fontweight="bold",
+            color="#475569",
+            va="center",
+            ha="left",
+            fontfamily="DejaVu Sans",
+        )
+        ax_kpi.text(
+            x0 + 0.014,
+            0.46,
+            k_val,
+            fontsize=11.2,
+            fontweight="bold",
+            color=k_accent,
+            va="center",
+            ha="left",
+            fontfamily="DejaVu Sans",
+        )
+        ax_kpi.text(
+            x0 + 0.014,
+            0.17,
+            k_sub,
+            fontsize=7.0,
+            color="#334155",
+            va="center",
+            ha="left",
+            fontfamily="DejaVu Sans",
+        )
+
+    # 3. Kanvas Utama Keluk Epidemik
+    ax = fig.add_axes([0.058, 0.118, 0.855, 0.565], facecolor="#FFFFFF")
+    x_me = df_mat["ME"].values.astype(int)
+
+    curr_all_ser = pd.to_numeric(df_mat.loc[df_mat["ME"] <= max_me_data, curr_yr], errors="coerce").dropna()
+    y_cands = [float(curr_all_ser.max()) if not curr_all_ser.empty else 15.0]
+    for oy in selected_overlay_yrs:
+        if oy in df_mat.columns:
+            s_oy = pd.to_numeric(df_mat[oy], errors="coerce").dropna()
+            if not s_oy.empty:
+                y_cands.append(float(s_oy.max()))
+    if epid_ln is not None:
+        y_cands.append(float(epid_ln) * 1.15)
+    y_top = max(max(y_cands) * 1.16, 20.0)
+
+    if show_med_zones and ab is not None:
+        ax.axhspan(alert_ln, epid_ln, color="#ED7D31", alpha=0.08, zorder=1)
+        ax.axhspan(epid_ln, y_top, color="#C00000", alpha=0.07, zorder=1)
+
+    ax.grid(True, which="major", linestyle="-", linewidth=0.6, color="#E2E8F0", zorder=0)
+
+    hist_palette_extra = ["#94A3B8", "#A855F7", "#06B6D4", "#F43F5E", "#64748B", "#14B8A6"]
+    for idx_oy, oy in enumerate(sorted(selected_overlay_yrs)):
+        if oy not in df_mat.columns:
+            continue
+        if oy == curr_yr - 2:
+            c_oy, w_oy = "#8FAADC", 1.7
+        elif oy == curr_yr - 1:
+            c_oy, w_oy = "#70AD47", 2.1
+        else:
+            c_oy, w_oy = hist_palette_extra[idx_oy % len(hist_palette_extra)], 1.5
+        y_oy = pd.to_numeric(df_mat[oy], errors="coerce").values
+        ax.plot(x_me, y_oy, color=c_oy, linewidth=w_oy, label=str(oy), zorder=3)
+
+    if ab is not None:
+        ax.plot(x_me, [mean_ln] * len(x_me), color="#7F7F7F", linestyle=":", linewidth=1.9, label=f"MEAN ({mean_ln})", zorder=4)
+        if show_med_zones:
+            ax.plot(x_me, [med_ln] * len(x_me), color="#6366F1", linestyle="-.", linewidth=1.7, label=f"MEDIAN ({med_ln})", zorder=4)
+        ax.plot(x_me, [alert_ln] * len(x_me), color="#ED7D31", linestyle="--", linewidth=2.2, label=f"ALERT ({alert_ln})", zorder=4)
+        ax.plot(x_me, [epid_ln] * len(x_me), color="#C00000", linestyle="-", linewidth=2.3, label=f"EPID ({epid_ln})", zorder=4)
+
+        right_tags = [
+            (epid_ln, f"EPID: {epid_ln}", "#C00000", "#FEF2F2"),
+            (alert_ln, f"ALERT: {alert_ln}", "#C2410C", "#FFF7ED"),
+            (mean_ln, f"MEAN: {mean_ln}", "#475569", "#F1F5F9"),
+        ]
+        if show_med_zones:
+            med_y_pos = med_ln if abs(med_ln - mean_ln) >= (y_top * 0.045) else (med_ln - y_top * 0.045)
+            right_tags.append((med_y_pos, f"MED: {med_ln}", "#4338CA", "#EEF2FF"))
+        for y_v, t_str, fg_c, bg_c in right_tags:
+            ax.annotate(
+                t_str,
+                xy=(53.5, y_v),
+                xytext=(53.85, y_v),
+                fontsize=7.6,
+                fontweight="bold",
+                color=fg_c,
+                va="center",
+                ha="left",
+                annotation_clip=False,
+                bbox=dict(boxstyle="round,pad=0.22", facecolor=bg_c, edgecolor=fg_c, linewidth=0.9),
+            )
+
+    sub_curr = df_mat.loc[df_mat["ME"] <= plot_end_me, ["ME", curr_yr]].copy()
+    sub_curr[curr_yr] = pd.to_numeric(sub_curr[curr_yr], errors="coerce")
+    sub_curr = sub_curr.dropna(subset=[curr_yr])
+    if not sub_curr.empty:
+        xc = sub_curr["ME"].values.astype(int)
+        yc = sub_curr[curr_yr].values.astype(float)
+        ax.plot(
+            xc,
+            yc,
+            color="#1F4E78",
+            linewidth=2.9,
+            label=f"{curr_yr} (ME 1–{plot_end_me})",
+            zorder=6,
+        )
+        for xm_i, ym_v in zip(xc, yc):
+            v_int = int(round(ym_v))
+            if ab is not None and v_int >= epid_ln:
+                mc, ms = "#C00000", 42
+            elif ab is not None and v_int >= alert_ln:
+                mc, ms = "#ED7D31", 34
+            else:
+                mc, ms = "#1F4E78", 24
+            ax.scatter([xm_i], [ym_v], color=mc, edgecolors="#FFFFFF", linewidths=0.9, s=ms, zorder=7)
+
+        ax.annotate(
+            f"Puncak ME {pk_me:02d}: {pk_val}",
+            xy=(pk_me, pk_val),
+            xytext=(0, 9),
+            textcoords="offset points",
+            fontsize=8.0,
+            fontweight="bold",
+            color="#991B1B" if (ab and pk_val >= epid_ln) else "#1E3A8A",
+            ha="center",
+            va="bottom",
+            zorder=9,
+            bbox=dict(boxstyle="round,pad=0.22", facecolor="#FFFFFF", edgecolor="#CBD5E1", linewidth=0.9),
+        )
+        if last_ev_me != pk_me:
+            y_off = -14 if (last_ev_val > y_top * 0.76) else 9
+            ha_last = "right" if last_ev_me >= 48 else "center"
+            ax.annotate(
+                f"ME {last_ev_me:02d}: {last_ev_val}",
+                xy=(last_ev_me, last_ev_val),
+                xytext=(0, y_off),
+                textcoords="offset points",
+                fontsize=7.9,
+                fontweight="bold",
+                color="#1F4E78",
+                ha=ha_last,
+                va="bottom" if y_off > 0 else "top",
+                zorder=9,
+                bbox=dict(boxstyle="round,pad=0.2", facecolor="#F0F9FF", edgecolor="#0284C7", linewidth=0.85),
+            )
+
+    if hide_partial_wk and is_partial and max_me_data > plot_end_me:
+        ax.scatter(
+            [max_me_data],
+            [partial_me_cases],
+            marker="D",
+            s=50,
+            facecolors="none",
+            edgecolors="#1F4E78",
+            linewidths=1.8,
+            label=f"ME {max_me_data}* (Separa {partial_days_count}/7h: {partial_me_cases})",
+            zorder=8,
+        )
+        ax.annotate(
+            f"ME {max_me_data}*: {partial_me_cases} ({partial_days_count}/7h)",
+            xy=(max_me_data, partial_me_cases),
+            xytext=(-5, 7),
+            textcoords="offset points",
+            fontsize=7.2,
+            fontweight="bold",
+            color="#334155",
+            ha="right",
+            va="bottom",
+            zorder=9,
+            bbox=dict(boxstyle="round,pad=0.18", facecolor="#F8FAFC", edgecolor="#94A3B8", linewidth=0.8),
+        )
+
+    ax.set_xlim(0.5, 53.5)
+    ax.set_ylim(0, y_top)
+    ax.set_xticks(list(range(1, 54, 2)))
+    ax.set_xticklabels([str(m) for m in range(1, 54, 2)], fontsize=8.3, color="#334155")
+    ax.tick_params(axis="y", labelsize=8.5, colors="#334155")
+    ax.set_xlabel("Minggu Epidemiologi (ME 1 – ME 53)", fontsize=9.4, fontweight="bold", color="#0F172A", labelpad=6)
+    ax.set_ylabel("Kes Denggi Berdaftar Mingguan", fontsize=9.4, fontweight="bold", color="#0F172A", labelpad=6)
+
+    for sp_name in ["top", "right"]:
+        ax.spines[sp_name].set_visible(False)
+    ax.spines["left"].set_color("#94A3B8")
+    ax.spines["bottom"].set_color("#94A3B8")
+
+    n_leg_cols = min(max(len(selected_overlay_yrs) + 5, 5), 8)
+    ax.legend(
+        loc="lower left",
+        bbox_to_anchor=(0.0, 1.015),
+        ncol=n_leg_cols,
+        frameon=True,
+        facecolor="#FFFFFF",
+        edgecolor="#E2E8F0",
+        fontsize=7.8,
+        columnspacing=1.1,
+        handletextpad=0.5,
+    )
+
+    # 4. Nota Kaki Formula & Rujukan
+    foot_txt = (
+        f"Formula Baseline ({base_span_txt}):  Mean = ROUND(AVERAGE, 0) = {mean_ln}   |   "
+        f"Alert (Mean + 1 SD) = ROUND({ab['mean_exact']:.2f} + {ab['sd_exact']:.2f}, 0) = {alert_ln}   |   "
+        f"Epid (Mean + 2 SD) = ROUND({ab['mean_exact']:.2f} + 2×{ab['sd_exact']:.2f}, 0) = {epid_ln}"
+        if ab is not None
+        else f"Kumulatif YTD {curr_yr}: {ytd_all_tot:,} kes  •  Dijana oleh DengueWatch Executive Intelligence"
+    )
+    if is_partial and max_me_data > 1:
+        foot_txt += f"   •   *ME {max_me_data} separa ({partial_date_span_str}, {partial_days_count}/7h = {partial_me_cases} kes; YTD = {ytd_all_tot:,})"
+    fig.text(
+        0.025,
+        0.022,
+        foot_txt,
+        fontsize=7.4,
+        color="#475569",
+        ha="left",
+        va="center",
+        fontfamily="DejaVu Sans",
+    )
+
+    buf = io.BytesIO()
+    canvas.print_png(buf)
+    return buf.getvalue()
+
+
 def pkd_dw_render_epid_alert_curve(df: pd.DataFrame, active_rep_ts: pd.Timestamp, data_ref_date: pd.Timestamp, dw_ns: dict):
     """Memaparkan Keluk Epidemik Mingguan Daerah, Garisan Amaran (Alert) & Garisan Wabak (Epid) di Workspace 1 (Sifar-Lindung Hover)."""
     build_glass_kpi_html = dw_ns["build_glass_kpi_html"]
@@ -1619,6 +2018,61 @@ def pkd_dw_render_epid_alert_curve(df: pd.DataFrame, active_rep_ts: pd.Timestamp
             ),
             unsafe_allow_html=True,
         )
+
+    # --- BAR MUAT TURUN PNG RESOLUSI TINGGI (3K HIGH-DPI) & PAPARAN COPY-PASTE WHATSAPP ---
+    _mat_cols_tup = tuple(df_mat.columns)
+    _mat_recs_tup = tuple(
+        tuple(None if pd.isna(v) else float(v) for v in row_vals)
+        for row_vals in df_mat.itertuples(index=False, name=None)
+    )
+    _ab_tup = tuple(sorted(ab.items())) if ab is not None else ()
+    _rep_dt_disp = fmt_date_short(active_rep_ts)
+    _rep_dt_fn = pd.Timestamp(active_rep_ts).strftime("%d-%m-%Y")
+
+    ep_wa_png_bytes = pkd_build_epid_curve_whatsapp_png(
+        df_mat_records=_mat_recs_tup,
+        mat_cols=_mat_cols_tup,
+        curr_yr=int(curr_yr),
+        selected_overlay_yrs=tuple(sorted(int(y) for y in selected_overlay_yrs)),
+        ab_tuple=_ab_tup,
+        base_span_txt=str(base_span_txt),
+        plot_end_me=int(plot_end_me),
+        max_me_data=int(max_me_data),
+        is_partial=bool(is_partial),
+        hide_partial_wk=bool(hide_partial_wk),
+        partial_days_count=int(info["partial_days_count"]),
+        partial_date_span_str=str(info["partial_date_span_str"]),
+        partial_me_cases=int(info["partial_me_cases"]),
+        show_med_zones=bool(show_med_zones),
+        eval_scope_lbl=str(eval_scope_lbl),
+        eval_tot=int(eval_tot),
+        ytd_all_tot=int(ytd_all_tot),
+        eval_mean=float(eval_mean),
+        pk_me=int(pk_me),
+        pk_val=int(pk_val),
+        last_ev_me=int(last_ev_me),
+        last_ev_val=int(last_ev_val),
+        n_ge_alert=int(len(mes_ge_alert)),
+        n_ge_epid=int(len(mes_ge_epid)),
+        rep_date_str=_rep_dt_disp,
+    )
+
+    wa_ep_c1, wa_ep_c2 = st.columns([1.35, 1.35])
+    with wa_ep_c1:
+        st.download_button(
+            label=f"📸 Muat Turun PNG Keluk Epidemik & Alert/Epid (WhatsApp High-DPI)",
+            data=ep_wa_png_bytes,
+            file_name=f"Keluk_Epidemik_Alert_Epid_PKD_{curr_yr}_{_rep_dt_fn}.png",
+            mime="image/png",
+            key=f"dl_wa_epid_png_{curr_yr}_{plot_end_me}_{base_mode_code}_{show_med_zones}_{_rep_dt_fn}",
+            use_container_width=True,
+        )
+    with wa_ep_c2:
+        with st.popover("🖼️ Paparan Screenshot Penuh Keluk Epidemik (Copy ke WhatsApp)", use_container_width=True):
+            st.caption(
+                "Klik kanan pada imej resolusi tinggi (3240×1980 px) di bawah dan pilih **Copy Image** atau **Save Image As** untuk terus tampal ke kumpulan WhatsApp PKD / JKN."
+            )
+            st.image(ep_wa_png_bytes, use_container_width=True)
 
     hud_dom_id = f"dw_ep_hud_{curr_yr}_{plot_end_me}_{base_mode_code}"
     fig_dist = go.Figure()
@@ -2420,7 +2874,7 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
 
 
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v9_native_zero_triple_quote"):
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v10_whatsapp_high_dpi_epid_png"):
     """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja tanpa blok string bersarang."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
