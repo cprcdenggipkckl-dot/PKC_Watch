@@ -1209,7 +1209,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
     for row_start in range(0, len(df_f), 2):
         g_cols = st.columns(2)
         for offset in range(2):
-            idx_ item = row_start + offset
+            idx_item = row_start + offset
             if idx_item >= len(df_f):
                 break
             r = df_f.iloc[idx_item]
