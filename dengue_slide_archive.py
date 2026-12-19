@@ -132,6 +132,11 @@ SPECIFIC_ALIASES = {
 }
 
 
+def _esc_html_single_line(val) -> str:
+    """Membersihkan teks sel Excel daripada aksara baris baharu supaya Markdown tidak memutuskan blok HTML."""
+    return re.sub(r"\s+", " ", html.escape(str(val or ""))).strip()
+
+
 def normalize_lok_key(s: str) -> str:
     u = str(s or "").upper()
     synonyms = [
@@ -527,8 +532,16 @@ def extract_live_active_outbreaks(df: pd.DataFrame, active_rep_ts: pd.Timestamp,
     sub_ob["_wno_int"] = pd.to_numeric(sub_ob["Wabak No"], errors="coerce").astype(int)
     rows = []
     for wno, grp in sub_ob.groupby("_wno_int"):
-        st_latest = str(grp["Wabak Status"].dropna().iloc[-1]) if ("Wabak Status" in grp.columns and grp["Wabak Status"].notna().any()) else "Wabak Terkawal"
-        td_g = pd.to_datetime(grp["Tarikh Daftar"], errors="coerce").dropna().sort_values() if "Tarikh Daftar" in grp.columns else pd.Series(dtype="datetime64[ns]")
+        st_latest = (
+            str(grp["Wabak Status"].dropna().iloc[-1])
+            if ("Wabak Status" in grp.columns and grp["Wabak Status"].notna().any())
+            else "Wabak Terkawal"
+        )
+        td_g = (
+            pd.to_datetime(grp["Tarikh Daftar"], errors="coerce").dropna().sort_values()
+            if "Tarikh Daftar" in grp.columns
+            else pd.Series(dtype="datetime64[ns]")
+        )
         if rep_ts >= ref_max:
             if "TAMAT" in st_latest.upper():
                 continue
@@ -618,9 +631,11 @@ def pkd_dw_render_archive_nav_btn(dw_ns: dict):
     )
 
 
-def pkd_dw_render_ws1_slide_triage(df: pd.DataFrame, active_rep_ts: pd.Timestamp, data_ref_date: pd.Timestamp, dw_ns: dict):
+def pkd_dw_render_ws1_slide_triage(
+    df: pd.DataFrame, active_rep_ts: pd.Timestamp, data_ref_date: pd.Timestamp, dw_ns: dict
+):
     """Panel Pelaras Triaj Wabak Aktif × Kerentanan Sejarah Slaid di Workspace 1."""
-    df_slides, slide_files = load_all_slide_archives()
+    df_slides, _ = load_all_slide_archives()
     if df_slides.empty:
         return
 
@@ -631,14 +646,16 @@ def pkd_dw_render_ws1_slide_triage(df: pd.DataFrame, active_rep_ts: pd.Timestamp
     matched_rows = []
     if not df_act.empty:
         for _, ra in df_act.iterrows():
-            s_rec, m_reason = match_edenggi_to_slide_df(df_slides, ra["Lokaliti_eDenggi"], [ra["Wabak_No"]])
-            bonus_pts = int(s_rec["Bonus_Triaj_Aktif"]) if (s_rec is not None and st.session_state["dw_include_hist_risk_bonus"]) else 0
+            s_rec, _ = match_edenggi_to_slide_df(df_slides, ra["Lokaliti_eDenggi"], [ra["Wabak_No"]])
+            bonus_pts = (
+                int(s_rec["Bonus_Triaj_Aktif"])
+                if (s_rec is not None and st.session_state["dw_include_hist_risk_bonus"])
+                else 0
+            )
             adj_score = min(100, int(ra["Skor_Asal"]) + bonus_pts)
             adj_tier = "KRITIKAL" if adj_score >= 70 else ("TINGGI" if adj_score >= 45 else "SEDERHANA")
             if s_rec is not None:
-                active_badges = [
-                    b_lbl for k_c, _, b_lbl, *_ in ISSUE_CATEGORY_SPECS if bool(s_rec.get(k_c, False))
-                ]
+                active_badges = [b_lbl for k_c, _, b_lbl, *_ in ISSUE_CATEGORY_SPECS if bool(s_rec.get(k_c, False))]
                 matched_rows.append({
                     "Lokaliti Wabak Aktif": ra["Lokaliti_eDenggi"],
                     "Wabak No": ra["Wabak_No"],
@@ -646,7 +663,9 @@ def pkd_dw_render_ws1_slide_triage(df: pd.DataFrame, active_rep_ts: pd.Timestamp
                     "Kes": ra["Jumlah_Kes"],
                     "Skor Asal": ra["Skor_Asal"],
                     "Kerentanan Sejarah": f"{int(s_rec['Skor_Kerentanan'])}/100 ({int(s_rec['Bil_Kategori_Isu'])} isu)",
-                    "Pelaras Sejarah": f"+{int(s_rec['Bonus_Triaj_Aktif'])}m" if st.session_state["dw_include_hist_risk_bonus"] else "0m (Mati)",
+                    "Pelaras Sejarah": f"+{int(s_rec['Bonus_Triaj_Aktif'])}m"
+                    if st.session_state["dw_include_hist_risk_bonus"]
+                    else "0m (Mati)",
                     "Skor Terlaras": adj_score,
                     "Tahap Triaj": adj_tier,
                     "Fokus Semakan Lapangan (Slaid Lalu)": " • ".join(active_badges[:3]),
@@ -657,10 +676,10 @@ def pkd_dw_render_ws1_slide_triage(df: pd.DataFrame, active_rep_ts: pd.Timestamp
         'border:1px solid rgba(99,102,241,0.32);border-left:5px solid #4f46e5;border-radius:14px;'
         'padding:10px 14px;margin:10px 0 8px 0;">'
         '<div style="font-weight:800;font-size:0.88rem;color:#1e1b4b;">'
-        f'📚 Integrasi Memori Slaid Wabak ({len(df_slides)} Lokaliti Berprofil) — Pelaras Triaj Wabak Aktif '
-        f'({len(matched_rows)}/{len(df_act)} Wabak Aktif Mempunyai Rekod Isu Sejarah)</div>'
+        f"📚 Integrasi Memori Slaid Wabak ({len(df_slides)} Lokaliti Berprofil) — Pelaras Triaj Wabak Aktif "
+        f"({len(matched_rows)}/{len(df_act)} Wabak Aktif Mempunyai Rekod Isu Sejarah)</div>"
         '<div style="font-size:0.77rem;color:#475569;">Lokaliti dengan <b>0 kes aktif kekal pada risiko semasa 0</b>. '
-        'Pelaras sejarah (+0 hingga +15m) hanya ditambah kepada lokaliti yang sedang mengalami wabak aktif.</div>'
+        "Pelaras sejarah (+0 hingga +15m) hanya ditambah kepada lokaliti yang sedang mengalami wabak aktif.</div>"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -741,7 +760,7 @@ def pkd_dw_render_locality_slide_banner(dw_ns: dict):
         else '<span style="background:#dcfce7;color:#166534;border:1px solid #86efac;padding:3px 10px;border-radius:999px;font-size:0.73rem;font-weight:800;">🟢 TIADA WABAK AKTIF HARI INI (Rekod Sejarah Sahaja)</span>'
     )
     ep_hit_html = (
-        f'<div style="margin-top:6px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:8px;padding:5px 10px;font-size:0.78rem;font-weight:700;">'
+        '<div style="margin-top:6px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d;border-radius:8px;padding:5px 10px;font-size:0.78rem;font-weight:700;">'
         f'🎯 Episod yang sedang dipilih (Wabak ID: {", ".join(sorted(exact_ep_hit))}) disebut secara langsung di dalam pembentangan slaid sejarah ini!</div>'
         if exact_ep_hit
         else ""
@@ -759,45 +778,41 @@ def pkd_dw_render_locality_slide_banner(dw_ns: dict):
             chips_html.append(
                 f'<span style="background:{bg_c};color:{fg_c};border:1px solid {bd_c};border-radius:999px;'
                 f'padding:3px 10px;font-size:0.74rem;font-weight:700;display:inline-block;margin:2px 4px 2px 0;">'
-                f"{html.escape(b_lbl)} ({w_pts}m • {tag_t})</span>"
+                f"{_esc_html_single_line(b_lbl)} ({w_pts}m • {tag_t})</span>"
             )
 
     vuln_sc = int(rec["Skor_Kerentanan"])
     bon_sc = int(rec["Bonus_Triaj_Aktif"])
 
-    st.markdown(
-        f"""
-        <div style="background:linear-gradient(135deg,rgba(255,255,255,0.95),rgba(238,242,255,0.90));
-                    border:1.5px solid rgba(79,70,229,0.35);border-left:6px solid #4f46e5;border-radius:16px;
-                    padding:14px 18px;margin:6px 0 12px 0;box-shadow:0 10px 26px rgba(15,23,42,0.06);">
-            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-                <div>
-                    <span style="font-family:'JetBrains Mono',monospace;font-size:0.69rem;font-weight:800;background:#e0e7ff;color:#3730a3;padding:3px 9px;border-radius:6px;">
-                        📚 ARKIB SEJARAH SLAID WABAK (2023–2026) • {html.escape(match_info.upper())}
-                    </span>
-                </div>
-                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                    {live_pill}
-                    <span style="background:#0f172a;color:#ffffff;padding:3px 10px;border-radius:999px;font-size:0.73rem;font-weight:800;">
-                        Skor Kerentanan Sejarah: {vuln_sc}/100 (+{bon_sc}m jika wabak aktif)
-                    </span>
-                </div>
-            </div>
-            <div style="font-size:0.95rem;font-weight:800;color:#0f172a;margin-bottom:3px;">
-                {html.escape(str(rec['Nama_Lokaliti']))}
-                <span style="font-size:0.78rem;font-weight:600;color:#475569;">
-                    — Parlimen: {html.escape(str(rec['Parlimen']))} • Jagaan: {html.escape(str(rec['Agensi_Jagaan']))} • DORA: {html.escape(str(rec['DORA']))} • Intervensi Khas: {html.escape(str(rec['Intervensi_Khas']))}
-                </span>
-            </div>
-            <div style="font-size:0.78rem;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 10px;margin:6px 0;">
-                ⚠️ <b>Nota Konteks Sejarah:</b> Penemuan di bawah direkodkan semasa episod wabak lalu (<i>{html.escape(str(rec['Tempoh_Status_Wabak']))}</i>). Keadaan fizikal semasa mungkin telah berubah — gunakan sebagai <b>senarai semak lapangan awal PPKP</b>.
-            </div>
-            {ep_hit_html}
-            <div style="margin-top:6px;">{"".join(chips_html)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    # Bina HTML satu-baris tanpa baris kosong / indentasi 4-ruang supaya CommonMark tidak menukarnya menjadi blok kod
+    banner_html = (
+        '<div style="background:linear-gradient(135deg,rgba(255,255,255,0.95),rgba(238,242,255,0.90));'
+        'border:1.5px solid rgba(79,70,229,0.35);border-left:6px solid #4f46e5;border-radius:16px;'
+        'padding:14px 18px;margin:6px 0 12px 0;box-shadow:0 10px 26px rgba(15,23,42,0.06);">'
+        '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">'
+        '<div><span style="font-family:JetBrains Mono,monospace;font-size:0.69rem;font-weight:800;background:#e0e7ff;color:#3730a3;padding:3px 9px;border-radius:6px;">'
+        f"📚 ARKIB SEJARAH SLAID WABAK (2023–2026) • {_esc_html_single_line(match_info.upper())}"
+        "</span></div>"
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">'
+        f"{live_pill}"
+        '<span style="background:#0f172a;color:#ffffff;padding:3px 10px;border-radius:999px;font-size:0.73rem;font-weight:800;">'
+        f"Skor Kerentanan Sejarah: {vuln_sc}/100 (+{bon_sc}m jika wabak aktif)"
+        "</span></div></div>"
+        '<div style="font-size:0.95rem;font-weight:800;color:#0f172a;margin-bottom:3px;">'
+        f"{_esc_html_single_line(rec['Nama_Lokaliti'])} "
+        '<span style="font-size:0.78rem;font-weight:600;color:#475569;">'
+        f"— Parlimen: {_esc_html_single_line(rec['Parlimen'])} • Jagaan: {_esc_html_single_line(rec['Agensi_Jagaan'])} "
+        f"• DORA: {_esc_html_single_line(rec['DORA'])} • Intervensi Khas: {_esc_html_single_line(rec['Intervensi_Khas'])}"
+        "</span></div>"
+        '<div style="font-size:0.78rem;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:5px 10px;margin:6px 0;">'
+        f"⚠️ <b>Nota Konteks Sejarah:</b> Penemuan di bawah direkodkan semasa episod wabak lalu (<i>{_esc_html_single_line(rec['Tempoh_Status_Wabak'])}</i>). "
+        "Keadaan fizikal semasa mungkin telah berubah — gunakan sebagai <b>senarai semak lapangan awal PPKP</b>."
+        "</div>"
+        f"{ep_hit_html}"
+        f'<div style="margin-top:6px;">{"".join(chips_html)}</div>'
+        "</div>"
     )
+    st.markdown(banner_html, unsafe_allow_html=True)
 
     with st.expander(
         f"🔍 Buka Butiran Penuh Tempat Pembiakan Lalu, Entomologi, Intervensi & Senarai Semak Lapangan ({rec['Nama_Lokaliti']})",
@@ -815,7 +830,9 @@ def pkd_dw_render_locality_slide_banner(dw_ns: dict):
 
         if active_issue_specs:
             st.markdown("---")
-            st.markdown("**☑️ Senarai Semak Pengesahan Lapangan PPKP Semasa (Tandakan isu sejarah yang telah disahkan di lokasi):**")
+            st.markdown(
+                "**☑️ Senarai Semak Pengesahan Lapangan PPKP Semasa (Tandakan isu sejarah yang telah disahkan di lokasi):**"
+            )
             chk_cols = st.columns(min(len(active_issue_specs), 3))
             for idx_c, (k_c, b_lbl, _, _) in enumerate(active_issue_specs):
                 with chk_cols[idx_c % len(chk_cols)]:
@@ -898,7 +915,6 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         )
         return
 
-    # Padankan setiap rekod slaid dengan status semasa e-Denggi hari ini
     df_act = extract_live_active_outbreaks(df, data_ref_date, data_ref_date)
     all_edenggi_loks = (
         sorted(df["Lokaliti (Alamat Semasa)"].dropna().unique().tolist())
@@ -1009,7 +1025,6 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 unsafe_allow_html=True,
             )
 
-    # --- BAR CARIAN & PENAPIS MULTI-DIMENSI ---
     f_c1, f_c2, f_c3, f_c4 = st.columns([1.7, 1.0, 1.0, 1.1])
     with f_c1:
         q_txt = st.text_input(
@@ -1063,7 +1078,6 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
             key="dw_ws4_only_active_toggle",
         )
 
-    # Laksanakan penapisan
     df_f = df_view.copy()
     if sel_parl != "SEMUA PARLIMEN":
         df_f = df_f[df_f["Parlimen"] == sel_parl]
@@ -1102,7 +1116,9 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         df_f = df_f[mask_q]
 
     if "Wabak Aktif Hari Ini" in sort_by_lbl:
-        df_f = df_f.sort_values(by=["Is_Active_Today", "Skor_Kerentanan", "Bil_Kategori_Isu"], ascending=[False, False, False])
+        df_f = df_f.sort_values(
+            by=["Is_Active_Today", "Skor_Kerentanan", "Bil_Kategori_Isu"], ascending=[False, False, False]
+        )
     elif "Skor Kerentanan" in sort_by_lbl:
         df_f = df_f.sort_values(by=["Skor_Kerentanan", "Bil_Kategori_Isu"], ascending=[False, False])
     elif "Bil. Kategori Isu" in sort_by_lbl:
@@ -1112,7 +1128,6 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
 
     df_f = df_f.reset_index(drop=True)
 
-    # --- CARTA PARETO 8 PUNCA ISU AKAR UMBI & JADUAL PLAYBOOK INTERVENSI ---
     if not df_f.empty:
         pareto_rows = []
         denom_f = max(len(df_f), 1)
@@ -1136,9 +1151,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     x=df_pareto["Peratus (%)"],
                     y=df_pareto["Kategori Punca Isu"],
                     orientation="h",
-                    marker_color=[
-                        "#4f46e5" if "Kronik" in s else "#0284c7" for s in df_pareto["Sifat Isu"]
-                    ],
+                    marker_color=["#4f46e5" if "Kronik" in s else "#0284c7" for s in df_pareto["Sifat Isu"]],
                     text=[
                         f"{r['Bil. Lokaliti']}/{len(df_f)} ({r['Peratus (%)']:.1f}%)"
                         for _, r in df_pareto.iterrows()
@@ -1205,7 +1218,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         st.info("Tiada rekod lokaliti yang sepadan dengan kriteria carian/penapis anda.")
         return
 
-    # Papar Kad Skor Lokaliti dalam grid 2-lajur
+    # Papar Kad Skor Lokaliti dalam grid 2-lajur (HTML satu-baris bebas daripada blok kod Markdown)
     for row_start in range(0, len(df_f), 2):
         g_cols = st.columns(2)
         for offset in range(2):
@@ -1232,41 +1245,38 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                         badges_html.append(
                             f'<span style="background:#f1f5f9;color:#1e293b;border:1px solid #cbd5e1;border-radius:999px;'
                             f'padding:2px 8px;font-size:0.7rem;font-weight:600;display:inline-block;margin:2px 3px 2px 0;">'
-                            f"{html.escape(b_lbl)}</span>"
+                            f"{_esc_html_single_line(b_lbl)}</span>"
                         )
 
-                st.markdown(
-                    f"""
-                    <div style="background:rgba(255,255,255,0.94);border:1px solid #e2e8f0;border-left:5px solid {border_l};
-                                border-radius:15px;padding:13px 15px;margin-bottom:6px;box-shadow:0 6px 18px rgba(15,23,42,0.04);">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
-                            <span style="font-family:'JetBrains Mono',monospace;font-size:0.7rem;font-weight:800;color:#475569;">
-                                #{int(r['No']):02d} • {html.escape(str(r['Parlimen']))} • {html.escape(str(r['Agensi_Jagaan']))}
-                            </span>
-                            {live_tag}
-                        </div>
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:5px;">
-                            <div style="font-family:'Plus Jakarta Sans',sans-serif;font-size:0.96rem;font-weight:800;color:#0f172a;line-height:1.28;">
-                                {html.escape(str(r['Nama_Lokaliti']))}
-                            </div>
-                            <div style="text-align:right;flex-shrink:0;">
-                                <span style="background:#0f172a;color:#ffffff;border-radius:8px;padding:3px 8px;font-size:0.76rem;font-weight:800;">
-                                    {v_sc}/100
-                                </span>
-                                <div style="font-size:0.66rem;color:#64748b;margin-top:2px;">+{b_sc}m aktif • {int(r['Bil_Kategori_Isu'])}/8 isu</div>
-                            </div>
-                        </div>
-                        <div style="font-size:0.74rem;color:#475569;margin-bottom:6px;">
-                            <b>Episod Slaid Lalu:</b> {html.escape(str(r['Tempoh_Status_Wabak'])[:125])}{'...' if len(str(r['Tempoh_Status_Wabak'])) > 125 else ''}
-                        </div>
-                        <div style="margin-bottom:6px;">{"".join(badges_html)}</div>
-                        <div style="font-size:0.74rem;color:#334155;background:#f8fafc;border-radius:8px;padding:6px 9px;">
-                            <b>🦟 Pembiakan Utama Lalu:</b> {html.escape(str(r['Lokasi_Pembiakan'])[:150])}{'...' if len(str(r['Lokasi_Pembiakan'])) > 150 else ''}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+                tempoh_short = _esc_html_single_line(str(r["Tempoh_Status_Wabak"])[:125]) + (
+                    "..." if len(str(r["Tempoh_Status_Wabak"])) > 125 else ""
                 )
+                lokasi_short = _esc_html_single_line(str(r["Lokasi_Pembiakan"])[:150]) + (
+                    "..." if len(str(r["Lokasi_Pembiakan"])) > 150 else ""
+                )
+
+                card_html = (
+                    f'<div style="background:rgba(255,255,255,0.94);border:1px solid #e2e8f0;border-left:5px solid {border_l};'
+                    'border-radius:15px;padding:13px 15px;margin-bottom:6px;box-shadow:0 6px 18px rgba(15,23,42,0.04);">'
+                    '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px;">'
+                    '<span style="font-family:JetBrains Mono,monospace;font-size:0.7rem;font-weight:800;color:#475569;">'
+                    f"#{int(r['No']):02d} • {_esc_html_single_line(r['Parlimen'])} • {_esc_html_single_line(r['Agensi_Jagaan'])}"
+                    "</span>"
+                    f"{live_tag}</div>"
+                    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:5px;">'
+                    '<div style="font-family:Plus Jakarta Sans,sans-serif;font-size:0.96rem;font-weight:800;color:#0f172a;line-height:1.28;">'
+                    f"{_esc_html_single_line(r['Nama_Lokaliti'])}</div>"
+                    '<div style="text-align:right;flex-shrink:0;">'
+                    f'<span style="background:#0f172a;color:#ffffff;border-radius:8px;padding:3px 8px;font-size:0.76rem;font-weight:800;">{v_sc}/100</span>'
+                    f'<div style="font-size:0.66rem;color:#64748b;margin-top:2px;">+{b_sc}m aktif • {int(r["Bil_Kategori_Isu"])}/8 isu</div>'
+                    "</div></div>"
+                    f'<div style="font-size:0.74rem;color:#475569;margin-bottom:6px;"><b>Episod Slaid Lalu:</b> {tempoh_short}</div>'
+                    f'<div style="margin-bottom:6px;">{"".join(badges_html)}</div>'
+                    '<div style="font-size:0.74rem;color:#334155;background:#f8fafc;border-radius:8px;padding:6px 9px;">'
+                    f"<b>🦟 Pembiakan Utama Lalu:</b> {lokasi_short}</div>"
+                    "</div>"
+                )
+                st.markdown(card_html, unsafe_allow_html=True)
 
                 bc1, bc2 = st.columns([1.25, 1.0])
                 with bc1:
@@ -1311,7 +1321,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
         except SyntaxError:
             return cur_src
 
-    # 1. Tukar bar navigasi 3-butang (yang mengandungi VIEW_DAILY & VIEW_AI dalam blok tersebut) kepada 4-butang
     if "_PKD_DW_RENDER_ARCHIVE_NAV_BTN" not in src:
         lines = src.splitlines()
         col3_re = re.compile(
@@ -1368,7 +1377,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
                 src = updated
                 break
 
-    # 2. Tambah cabang paparan Workspace 4 sebelum VIEW_DAILY
     pat_vd = re.compile(
         r"^([ \t]*)if\s+st\.session_state\.active_workspace_view\s*==\s*VIEW_DAILY\s*:",
         re.MULTILINE,
@@ -1388,7 +1396,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
 
         src = _safe_step(src, pat_vd.sub(_repl_vd, src, count=1))
 
-    # 3. Suntik Panel Pelaras Triaj Sejarah di Workspace 1 mengikut indentasi dinamik sebenar ep_call
     ep_call = "_PKD_DW_RENDER_EPID_CURVE(df, active_rep_ts, data_ref_date, globals())"
     ws1_call = "_PKD_DW_RENDER_WS1_SLIDE_TRIAGE(df, active_rep_ts, data_ref_date, globals())"
     pat_ep = re.compile(r"^([ \t]*)" + re.escape(ep_call), re.MULTILINE)
@@ -1400,7 +1407,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
         )
         src = _safe_step(src, cand_ep)
 
-    # 4. Suntik Kad Profil Isu Episod Lalu di bahagian atas Workspace 2 (VIEW_LOCALITY)
     if "_PKD_DW_RENDER_LOCALITY_SLIDE_BANNER" not in src:
         lines = src.splitlines()
         vl_re = re.compile(
@@ -1428,7 +1434,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
             src = _safe_step(src, cand_vl)
             break
 
-    # 5. Sambungkan Pelaras Kerentanan Sejarah (+0 hingga +15m) ke dalam pengiraan risk_score wabak aktif
     pat_risk = re.compile(
         r'(\+\s*\(\s*15\s+if\s+"HOTSPOT"\s+in\s+\w+\.upper\(\)\s+else\s+\(\s*10\s+if\s+"TAK TERKAWAL"\s+in\s+\w+\.upper\(\)\s+else\s+0\s*\)\s*\))',
         re.DOTALL,
@@ -1436,7 +1441,6 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
     if pat_risk.search(src) and "_PKD_DW_CALC_HIST_BONUS" not in src:
         src = _safe_step(src, pat_risk.sub(r"\1 + _PKD_DW_CALC_HIST_BONUS(locals())", src))
 
-    # 6. Perkaya Soal Jawab AI Gemini di Workspace 3 dengan hipotesis sejarah slaid lokaliti
     pat_gem = re.compile(
         r"^def call_gemini_thinking_free_tier\(key_clean,\s*system_prompt,\s*user_prompt\):",
         re.MULTILINE,
