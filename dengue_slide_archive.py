@@ -1300,26 +1300,73 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
 
 
 def apply_dengue_slide_archive_hooks(src: str) -> str:
-    """Menyuntik 4 komponen Arkib Slaid & Pelaras Risiko ke dalam DengueWatch pada masa kompilasi."""
-    # 1. Tukar bar navigasi 3-butang kepada 4-butang (tambah Workspace 4: Arkib Isu & Kad Skor Lokaliti)
-    pat_nav3 = re.compile(
-        r"^([ \t]*)(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*=\s*st\.columns\(3\)\n"
-        r"([\s\S]*?with\s+\4\s*:\s*\n[\s\S]*?)"
-        r"(?=\n[ \t]*st\.markdown\(\s*[\"']---[\"']|\n[ \t]*if\s+st\.session_state\.active_workspace_view)",
-        re.MULTILINE,
-    )
-    if pat_nav3.search(src) and "_PKD_DW_RENDER_ARCHIVE_NAV_BTN" not in src:
-        def _repl_nav(m):
-            ind = m.group(1)
-            c1, c2, c3 = m.group(2), m.group(3), m.group(4)
-            body = m.group(5).rstrip("\n")
-            return (
-                f"{ind}{c1}, {c2}, {c3}, _pkd_nav_c4 = st.columns(4)\n"
-                f"{body}\n"
-                f"{ind}with _pkd_nav_c4:\n"
-                f"{ind}    _PKD_DW_RENDER_ARCHIVE_NAV_BTN(globals())"
+    """Menyuntik komponen Arkib Slaid & Pelaras Risiko ke dalam DengueWatch dengan pengesahan sintaks automatik."""
+
+    def _safe_step(cur_src: str, candidate_src: str) -> str:
+        if candidate_src == cur_src:
+            return cur_src
+        try:
+            compile(candidate_src, "<pkd_slide_hook_check>", "exec")
+            return candidate_src
+        except SyntaxError:
+            return cur_src
+
+    # 1. Tukar bar navigasi 3-butang (yang mengandungi VIEW_DAILY & VIEW_AI dalam blok tersebut) kepada 4-butang
+    if "_PKD_DW_RENDER_ARCHIVE_NAV_BTN" not in src:
+        lines = src.splitlines()
+        col3_re = re.compile(
+            r"^([ \t]*)(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*=\s*st\.columns\(\s*(3|\[[^\]]+\])(.*)\)\s*$"
+        )
+        for i, ln in enumerate(lines):
+            m_c = col3_re.match(ln)
+            if not m_c:
+                continue
+            ind = m_c.group(1)
+            c1, c2, c3 = m_c.group(2), m_c.group(3), m_c.group(4)
+            col_spec, rest_args = m_c.group(5), m_c.group(6)
+            with_c_any = re.compile(
+                rf"^{re.escape(ind)}with\s+({re.escape(c1)}|{re.escape(c2)}|{re.escape(c3)})\s*:\s*(?:#.*)?$"
             )
-        src = pat_nav3.sub(_repl_nav, src, count=1)
+            with_c3_re = re.compile(rf"^{re.escape(ind)}with\s+{re.escape(c3)}\s*:\s*(?:#.*)?$")
+
+            c3_line_idx = None
+            end_c3_idx = None
+            for j in range(i + 1, len(lines)):
+                sj = lines[j]
+                if not sj.strip():
+                    continue
+                cur_ind_len = len(sj) - len(sj.lstrip(" \t"))
+                if cur_ind_len == len(ind) and with_c_any.match(sj):
+                    if with_c3_re.match(sj):
+                        c3_line_idx = j
+                        end_c3_idx = j
+                    continue
+                if cur_ind_len > len(ind):
+                    if c3_line_idx is not None:
+                        end_c3_idx = j
+                    continue
+                break
+
+            if c3_line_idx is None or end_c3_idx is None or end_c3_idx <= c3_line_idx:
+                continue
+
+            block_only_txt = "\n".join(lines[i : end_c3_idx + 1])
+            if ("VIEW_DAILY" not in block_only_txt) or ("VIEW_AI" not in block_only_txt):
+                continue
+
+            new_col_arg = "4" if col_spec.strip() == "3" else "[1, 1, 1, 1]"
+            new_lines = list(lines)
+            new_lines[i] = f"{ind}{c1}, {c2}, {c3}, _pkd_nav_c4 = st.columns({new_col_arg}{rest_args})"
+            inject_block = [
+                f"{ind}with _pkd_nav_c4:",
+                f"{ind}    _PKD_DW_RENDER_ARCHIVE_NAV_BTN(globals())",
+            ]
+            new_lines = new_lines[: end_c3_idx + 1] + inject_block + new_lines[end_c3_idx + 1 :]
+            cand = "\n".join(new_lines) + ("\n" if src.endswith("\n") else "")
+            updated = _safe_step(src, cand)
+            if updated != src:
+                src = updated
+                break
 
     # 2. Tambah cabang paparan Workspace 4 sebelum VIEW_DAILY
     pat_vd = re.compile(
@@ -1328,6 +1375,7 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
     )
     if pat_vd.search(src) and "_PKD_DW_RENDER_SLIDE_ARCHIVE_VIEW" not in src:
         has_nav_btn = "_PKD_DW_RENDER_ARCHIVE_NAV_BTN" in src
+
         def _repl_vd(m):
             ind = m.group(1)
             fb = "" if has_nav_btn else f"{ind}_PKD_DW_RENDER_ARCHIVE_NAV_BTN(globals())\n"
@@ -1337,29 +1385,48 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
                 f"{ind}    _PKD_DW_RENDER_SLIDE_ARCHIVE_VIEW(df, data_ref_date, globals())\n"
                 f"{ind}elif st.session_state.active_workspace_view == VIEW_DAILY:"
             )
-        src = pat_vd.sub(_repl_vd, src, count=1)
 
-    # 3. Suntik Panel Pelaras Triaj Sejarah di Workspace 1 (tepat di atas Keluk Epidemik Daerah)
+        src = _safe_step(src, pat_vd.sub(_repl_vd, src, count=1))
+
+    # 3. Suntik Panel Pelaras Triaj Sejarah di Workspace 1 mengikut indentasi dinamik sebenar ep_call
     ep_call = "_PKD_DW_RENDER_EPID_CURVE(df, active_rep_ts, data_ref_date, globals())"
     ws1_call = "_PKD_DW_RENDER_WS1_SLIDE_TRIAGE(df, active_rep_ts, data_ref_date, globals())"
-    if ep_call in src and ws1_call not in src:
-        src = src.replace(
-            ep_call,
-            f"{ws1_call}\n                {ep_call}",
-            1,
+    pat_ep = re.compile(r"^([ \t]*)" + re.escape(ep_call), re.MULTILINE)
+    if pat_ep.search(src) and ws1_call not in src:
+        cand_ep = pat_ep.sub(
+            lambda m: f"{m.group(1)}{ws1_call}\n{m.group(1)}{ep_call}",
+            src,
+            count=1,
         )
+        src = _safe_step(src, cand_ep)
 
     # 4. Suntik Kad Profil Isu Episod Lalu di bahagian atas Workspace 2 (VIEW_LOCALITY)
-    pat_vl = re.compile(
-        r"^([ \t]*elif\s+st\.session_state\.active_workspace_view\s*==\s*VIEW_LOCALITY\s*:\s*\n)",
-        re.MULTILINE,
-    )
-    if pat_vl.search(src) and "_PKD_DW_RENDER_LOCALITY_SLIDE_BANNER" not in src:
-        def _repl_vl(m):
-            ln = m.group(1)
-            ind = re.match(r"^([ \t]*)", ln).group(1)
-            return f"{ln}{ind}    _PKD_DW_RENDER_LOCALITY_SLIDE_BANNER(globals())\n"
-        src = pat_vl.sub(_repl_vl, src, count=1)
+    if "_PKD_DW_RENDER_LOCALITY_SLIDE_BANNER" not in src:
+        lines = src.splitlines()
+        vl_re = re.compile(
+            r"^([ \t]*)elif\s+st\.session_state\.active_workspace_view\s*==\s*VIEW_LOCALITY\s*:\s*(?:#.*)?$"
+        )
+        for i, ln in enumerate(lines):
+            m_vl = vl_re.match(ln)
+            if not m_vl:
+                continue
+            base_ind = m_vl.group(1)
+            body_ind = base_ind + "    "
+            for j in range(i + 1, min(i + 20, len(lines))):
+                sj = lines[j]
+                if sj.strip() and not sj.lstrip().startswith("#"):
+                    lead = sj[: len(sj) - len(sj.lstrip(" \t"))]
+                    if len(lead) > len(base_ind):
+                        body_ind = lead
+                    break
+            new_lines = (
+                lines[: i + 1]
+                + [f"{body_ind}_PKD_DW_RENDER_LOCALITY_SLIDE_BANNER(globals())"]
+                + lines[i + 1 :]
+            )
+            cand_vl = "\n".join(new_lines) + ("\n" if src.endswith("\n") else "")
+            src = _safe_step(src, cand_vl)
+            break
 
     # 5. Sambungkan Pelaras Kerentanan Sejarah (+0 hingga +15m) ke dalam pengiraan risk_score wabak aktif
     pat_risk = re.compile(
@@ -1367,7 +1434,7 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
         re.DOTALL,
     )
     if pat_risk.search(src) and "_PKD_DW_CALC_HIST_BONUS" not in src:
-        src = pat_risk.sub(r"\1 + _PKD_DW_CALC_HIST_BONUS(locals())", src)
+        src = _safe_step(src, pat_risk.sub(r"\1 + _PKD_DW_CALC_HIST_BONUS(locals())", src))
 
     # 6. Perkaya Soal Jawab AI Gemini di Workspace 3 dengan hipotesis sejarah slaid lokaliti
     pat_gem = re.compile(
@@ -1375,7 +1442,7 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
         re.MULTILINE,
     )
     if pat_gem.search(src) and "_pkd_orig_call_gemini_thinking" not in src:
-        src = pat_gem.sub(
+        cand_gem = pat_gem.sub(
             "def call_gemini_thinking_free_tier(key_clean, system_prompt, user_prompt):\n"
             "    system_prompt, user_prompt = _PKD_DW_ENRICH_AI_PROMPT(system_prompt, user_prompt, globals())\n"
             "    return _pkd_orig_call_gemini_thinking(key_clean, system_prompt, user_prompt)\n\n"
@@ -1383,6 +1450,7 @@ def apply_dengue_slide_archive_hooks(src: str) -> str:
             src,
             count=1,
         )
+        src = _safe_step(src, cand_gem)
 
     return src
 
