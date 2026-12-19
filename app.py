@@ -30,6 +30,7 @@ DENGUE_VALID_VIEWS = {
     "📋 Status Harian & Peta GPS",
     "📍 Analisis Lokaliti & Struktur",
     "🧠 Pusat Analisis AI & Ramalan (95% CI)",
+    "📚 Arkib Isu & Kad Skor Lokaliti",
 }
 SURVELAN_VALID_VIEWS = {
     "📋 Status Harian, Pipeline & Peta GPS",
@@ -333,6 +334,10 @@ def classify_pkd_file_bytes(raw_b: bytes, file_name: str) -> str:
             xls = pd.ExcelFile(io.BytesIO(raw_b))
             sh_up = [str(s).strip().upper() for s in xls.sheet_names]
 
+            if any(s in sh_up for s in ["DATA LOKALITI WABAK", "MATRIKS PUNCA ISU", "TABULASI ISU DAN PENEMUAN LOKAL"]) or (
+                "TABULASI" in nm_up and "SLIDE" in nm_up
+            ):
+                return "dengue_slide_archive"
             if any("KUALA LUMPUR" in s for s in sh_up) or ("ILI" in nm_up and "AGE" in nm_up):
                 return "clin_sentinel"
             if any("LINELIST" in s and "AKTA" not in s for s in sh_up):
@@ -2874,7 +2879,7 @@ def _apply_surveillance_2027_rollover_patches(src: str) -> str:
 
 
 @st.cache_resource(show_spinner=False)
-def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v10_whatsapp_high_dpi_epid_png"):
+def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v11_slide_archive_live"):
     """Mengkompil skrip DengueWatch atau SurveillanceWatch sekali sahaja tanpa blok string bersarang."""
     with open(filepath, "r", encoding="utf-8") as f:
         src = f.read()
@@ -2929,7 +2934,10 @@ def get_compiled_child_module(filepath: str, mtime: float, _patch_ver: str = "v1
             "kekerapan episod wabak (2021–2026)",
             "kekerapan episod wabak (Sejarah Multi-Tahun)",
         )
-
+        if os.path.exists("dengue_slide_archive.py"):
+              import dengue_slide_archive as _dsa
+              src = _dsa.apply_dengue_slide_archive_hooks(src)
+    
     elif os.path.basename(filepath) == SURVELAN_FILE_PATH:
         src = _apply_surveillance_2027_rollover_patches(src)
 
@@ -4026,6 +4034,10 @@ def run_child_dashboard(target_unit: str):
             "_PKD_DW_MERGE": pkd_dw_merge_datasets,
             "_PKD_DW_RENDER_EPID_CURVE": pkd_dw_render_epid_alert_curve,
         }
+        if target_unit == UNIT_DENGUE and os.path.exists("dengue_slide_archive.py"):
+          import dengue_slide_archive as _dsa
+          mod_globals.update(_dsa.get_dengue_slide_archive_globals())
+            
         exec(code_obj, mod_globals)
         st.markdown(HERO_CENTER_ENFORCER_CSS, unsafe_allow_html=True)
     except Exception as exc:
