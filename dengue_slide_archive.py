@@ -1134,6 +1134,18 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         render_ai_conclusion_box = dw_ns.get("render_ai_conclusion_box")
         denom_f = max(len(df_f), 1)
 
+        # Palet 8 warna semantik berbeza tinggi (1 warna unik bagi setiap punca isu, dipadankan 1-ke-1 antara bar & baris jadual)
+        issue_color_palette = {
+            "Isu_Sampah_Sekitar": ("#0284c7", "#e0f2fe", "#075985"),
+            "Isu_Indoor_Balkoni": ("#e11d48", "#ffe4e6", "#9f1239"),
+            "Isu_Liputan_Rumah_Tutup": ("#7c3aed", "#ede9fe", "#5b21b6"),
+            "Isu_Kebun_Haram": ("#16a34a", "#dcfce7", "#166534"),
+            "Isu_Struktur_JMB": ("#1e3a8a", "#dbeafe", "#1e3a8a"),
+            "Isu_Tapak_Bina": ("#c2410c", "#ffedd5", "#9a3412"),
+            "Isu_Rumah_Kosong": ("#0d9488", "#ccfbf1", "#115e59"),
+            "Isu_Tiada_COMBI_Bahasa": ("#db2777", "#fce7f3", "#9d174d"),
+        }
+
         issue_epid_meta = {
             "Isu_Struktur_JMB": {
                 "micro_habitats": "Kotak lif (lift pit), bilik pam air rooftop, salur atap (roof gutter) & awning tersumbat, lantai simen/airwell mendap, aras podium parkir.",
@@ -1221,6 +1233,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
             tag_share_i = round((cnt_i / max(tot_tags_f, 1)) * 100.0, 1)
             act_i = int(sub_hit["Is_Active_Today"].sum())
             bonus_eq = int(np.floor(w_pts * 0.15 + 0.5))
+            c_hex, c_bg, c_fg = issue_color_palette.get(k_c, ("#0284c7", "#e0f2fe", "#075985"))
             lok_items = [
                 {
                     "nm": str(rl["Nama_Lokaliti"]),
@@ -1241,6 +1254,9 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 "_tag_share": tag_share_i,
                 "_act_cnt": act_i,
                 "_lok_items": lok_items,
+                "_color_hex": c_hex,
+                "_color_bg": c_bg,
+                "_color_fg": c_fg,
                 "Kategori Punca Isu": b_lbl,
                 "Bil. Lokaliti": cnt_i,
                 "Peratus (%)": pct_i,
@@ -1249,7 +1265,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 "Fokus Penyelesaian Taktikal PKD": tac_sol,
             })
 
-        # Susun menaik untuk Plotly horizontal bar (item tertinggi berada di bar paling atas), dan menurun untuk jadual
+        # Susun menaik untuk Plotly horizontal bar (item tertinggi di atas), dan menurun untuk jadual matriks
         df_pareto = pd.DataFrame(pareto_rows).sort_values(
             by=["Bil. Lokaliti", "_w_int"], ascending=[True, True]
         ).reset_index(drop=True)
@@ -1266,6 +1282,9 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 "label": str(r_item["Kategori Punca Isu"]),
                 "tier": str(r_item["Sifat Isu"]),
                 "is_chr": bool(r_item["_is_chr"]),
+                "color_hex": str(r_item["_color_hex"]),
+                "color_bg": str(r_item["_color_bg"]),
+                "color_fg": str(r_item["_color_fg"]),
                 "cnt": int(r_item["Bil. Lokaliti"]),
                 "denom": int(denom_f),
                 "pct": float(r_item["Peratus (%)"]),
@@ -1289,9 +1308,9 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         col_hud_map = {
             "col_kategori": {
                 "col_name": "Kategori Punca Isu",
-                "title": "📌 Lajur 1: Kategori Punca Isu Akar Umbi (Taksonomi 8 Punca)",
-                "signifies": "Klasifikasi 8 punca utama pembiakan Aedes & halangan kawalan yang diekstrak daripada pembentangan slaid post-mortem wabak (WT / WTK / Hotspot), Vektor Review & laporan DORA PK Cheras.",
-                "formula": "Terbahagi kepada 2 kumpulan ketekalan: (1) 🟣 Kronik / Akses & Struktur [4 kategori = 54m: Struktur JMB 18m, Rumah Tutup 15m, Unit Kosong 11m, Tiada COMBI/Bahasa 10m] dan (2) 🔵 Perimeter / Domestik — Semak Semula [4 kategori = 46m: Sampah Sekitar 12m, Indoor/Balkoni 12m, Kebun Haram 12m, Tapak Bina 10m].",
+                "title": "📌 Lajur 1: Kategori Punca Isu Akar Umbi (Taksonomi 8 Punca Berkod Warna)",
+                "signifies": "Klasifikasi 8 punca utama pembiakan Aedes & halangan kawalan yang diekstrak daripada pembentangan slaid post-mortem wabak (WT / WTK / Hotspot), Vektor Review & laporan DORA PK Cheras. Setiap kategori diberikan 1 warna unik yang dipadankan terus antara bar graf di sebelah kiri dan jalur warna baris di sebelah kanan.",
+                "formula": "Terbahagi kepada 2 kumpulan ketekalan: (1) Kronik / Akses & Struktur [4 kategori = 54m: Struktur JMB 18m, Rumah Tutup 15m, Unit Kosong 11m, Tiada COMBI/Bahasa 10m] dan (2) Perimeter / Domestik — Semak Semula [4 kategori = 46m: Sampah Sekitar 12m, Indoor/Balkoni 12m, Kebun Haram 12m, Tapak Bina 10m].",
                 "significance": "Memandu PPKP menentukan agensi/pasukan khusus yang perlu digerakkan sejak awal wabak — sama ada penguatkuasaan JMB/COB, Task Force tanah rizab DBKL/PTG/SWCorp, operasi PTP malam, atau kompaun premis.",
                 "stats": f"Tapisan Semasa (n = {denom_f}): {chr_tags_f} tag Kronik/Akses ({(chr_tags_f/max(tot_tags_f,1))*100:.1f}%) + {per_tags_f} tag Perimeter/Domestik ({(per_tags_f/max(tot_tags_f,1))*100:.1f}%) = {tot_tags_f} jumlah tag isu.",
             },
@@ -1344,8 +1363,8 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 f'padding:2px 10px;font-size:0.71rem;font-weight:800;white-space:nowrap;cursor:pointer;">{_esc_html_single_line(pill_lbl)}</span>'
                 '<div class="ai-tooltip-bubble">'
                 f'<div class="tooltip-title">{t_title}</div>'
-                f'<div class="tooltip-section"><b>Maksud & Signifikan:</b><br>{rel_h}</div>'
-                f'<div class="tooltip-section"><b>Formula & Formulari:</b><div class="tooltip-formula">{form_h}</div></div>'
+                f'<div class="tooltip-section"><b>Maksud &amp; Signifikan:</b><br>{rel_h}</div>'
+                f'<div class="tooltip-section"><b>Formula &amp; Formulari:</b><div class="tooltip-formula">{form_h}</div></div>'
                 f'<div class="tooltip-current">{cur_h}</div>'
                 "</div></div>"
             )
@@ -1353,33 +1372,38 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
         st.markdown(
             "<style>"
             ".js-plotly-plot.dw-hide-floating-hover .hoverlayer .hovertext{display:none!important;opacity:0!important;pointer-events:none!important;}"
-            ".dsa-matrix-wrap{background:rgba(255,255,255,0.95);border:1px solid #e2e8f0;border-radius:13px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.04);}"
+            ".dsa-matrix-wrap{background:rgba(255,255,255,0.96);border:1px solid #e2e8f0;border-radius:13px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,0.04);}"
             ".dsa-matrix-tbl{width:100%;border-collapse:collapse;font-size:0.76rem;line-height:1.38;color:#1e293b;}"
             ".dsa-matrix-tbl thead th{background:#f1f5f9;color:#0f172a;font-weight:800;padding:8px 9px;border-bottom:2px solid #cbd5e1;text-align:left;cursor:help;transition:background-color 0.14s ease,color 0.14s ease;user-select:none;}"
-            ".dsa-matrix-tbl thead th:hover,.dsa-matrix-tbl thead th.dsa-col-active{background:#e0f2fe!important;color:#0369a1!important;box-shadow:inset 0 -2px 0 #0284c7;}"
-            ".dsa-matrix-tbl tbody tr{border-bottom:1px solid #e2e8f0;transition:background-color 0.12s ease;cursor:pointer;}"
+            ".dsa-matrix-tbl thead th:hover,.dsa-matrix-tbl thead th.dsa-col-active{background:#fef3c7!important;color:#92400e!important;box-shadow:inset 0 -3px 0 #d97706;}"
+            ".dsa-matrix-tbl tbody tr{border-bottom:1px solid #e2e8f0;transition:background-color 0.14s ease,opacity 0.14s ease;cursor:pointer;}"
             ".dsa-matrix-tbl tbody tr:nth-child(even){background:rgba(248,250,252,0.65);}"
-            ".dsa-matrix-tbl tbody tr:hover,.dsa-matrix-tbl tbody tr.dsa-row-active{background:rgba(224,231,255,0.55)!important;}"
+            ".dsa-matrix-tbl.dsa-has-spotlight tbody tr:not(.dsa-row-active){opacity:0.46;}"
+            ".dsa-matrix-tbl tbody tr.dsa-row-active{background:#fef3c7!important;box-shadow:inset 5px 0 0 #d97706,inset 0 0 0 1.5px #f59e0b;opacity:1!important;}"
             ".dsa-matrix-tbl tbody td{padding:7px 9px;vertical-align:top;transition:background-color 0.12s ease,box-shadow 0.12s ease;}"
-            ".dsa-matrix-tbl tbody td.dsa-col-active{background:rgba(224,242,254,0.45)!important;}"
-            ".dsa-matrix-tbl tbody td.dsa-cell-focus{box-shadow:inset 0 0 0 1.6px #4f46e5;background:rgba(224,231,255,0.75)!important;border-radius:4px;}"
-            ".dsa-hud-btn{background:#e2e8f0;color:#1e293b;border:1px solid #cbd5e1;border-radius:999px;padding:2px 9px;font-size:0.69rem;font-weight:700;cursor:pointer;}"
-            ".dsa-hud-btn:hover{background:#bae6fd;border-color:#0284c7;color:#0369a1;}"
+            ".dsa-matrix-tbl tbody td.dsa-col-active{background:rgba(254,243,199,0.55)!important;}"
+            ".dsa-matrix-tbl tbody td.dsa-cell-focus{box-shadow:inset 0 0 0 2px #b45309;background:#fde68a!important;border-radius:4px;}"
+            ".dsa-hud-center-outer{display:flex;justify-content:center;width:100%;margin:10px 0 14px 0;}"
+            ".dsa-hud-center-card{width:96%;max-width:1240px;background:linear-gradient(135deg,rgba(255,255,255,0.99),rgba(248,250,252,0.97));border:1.5px solid #cbd5e1;border-top:4px solid #0284c7;border-radius:16px;padding:15px 20px;box-shadow:0 12px 30px rgba(15,23,42,0.07);font-size:0.84rem;line-height:1.52;color:#0f172a;transition:border-color 0.18s ease,box-shadow 0.18s ease;}"
+            ".dsa-hud-grid-2col{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-top:8px;}"
+            ".dsa-hud-subbox{background:#f8fafc;border:1px solid #e2e8f0;border-radius:11px;padding:10px 13px;}"
+            ".dsa-hud-btn{background:#e2e8f0;color:#1e293b;border:1px solid #cbd5e1;border-radius:999px;padding:3px 11px;font-size:0.73rem;font-weight:700;cursor:pointer;}"
+            ".dsa-hud-btn:hover{background:#fde68a;border-color:#d97706;color:#92400e;}"
             "</style>",
             unsafe_allow_html=True,
         )
 
-        pc1, pc2 = st.columns([1.15, 1.25])
+        pc1, pc2 = st.columns([1.12, 1.28])
         with pc1:
             st.markdown(
                 _strip_html(
                     s_title="📊 Taburan Kekerapan 8 Punca Isu Akar Umbi (Slaid Sejarah)",
                     pill_lbl="? Formula & Formulari Graf",
-                    t_title="📐 Metodologi Carta Pareto Punca Isu Akar Umbi",
+                    t_title="📐 Metodologi Carta Pareto 8 Warna & Lampu Sorot (Spotlight)",
                     rel_h=(
-                        "Memaparkan kadar prevalens (%) setiap kategori punca isu merentas lokaliti sejarah dalam tapisan semasa. "
-                        "Bar berwarna <b style='color:#a5b4fc;'>Indigo (#4f46e5)</b> mewakili <b>Isu Kronik / Akses & Struktur (jumlah 54m)</b>, "
-                        "manakala bar <b style='color:#7dd3fc;'>Biru (#0284c7)</b> mewakili <b>Isu Perimeter / Domestik — Semak Semula (jumlah 46m)</b>."
+                        "Setiap kategori punca isu mempunyai <b>warna semantik unik</b> yang dipadankan 1-ke-1 dengan baris jadual di sebelah kanan. "
+                        "Apabila anda menyorot mana-mana bar atau sel jadual, bar tersebut menyala dengan <b>Lampu Sorot Emas Kontras Tinggi (#facc15 + sempadan gelap 3.5px)</b> "
+                        "manakala 7 bar lain dimalapkan (18% kelegapan) supaya perbandingan kelihatan serta-merta."
                     ),
                     form_h=(
                         f"Bil. Lokaliti_k = COUNTIF(Kolum_k, 'Ya')  |  Peratus (%)_k = (Bil. Lokaliti_k ÷ {denom_f}) × 100%"
@@ -1387,7 +1411,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     cur_h=(
                         f"<b>Tapisan Semasa (n = {denom_f}):</b> {tot_tags_f} tag isu keseluruhan "
                         f"(Purata <b>{mean_iss_f:.2f}</b> isu serentak/lokaliti; Kronik: {chr_tags_f} tag, Perimeter: {per_tags_f} tag). "
-                        "Sorot mana-mana bar untuk bacaan penuh pada Panel Inspektor di bawah graf tanpa menutup bar."
+                        "Penjelasan penuh dipaparkan pada Tetingkap Penjelasan Bersepadu di tengah bawah."
                     ),
                 ),
                 unsafe_allow_html=True,
@@ -1400,50 +1424,38 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     orientation="h",
                     customdata=df_pareto["_code"].tolist(),
                     marker=dict(
-                        color=["#4f46e5" if bool(c) else "#0284c7" for c in df_pareto["_is_chr"]],
-                        line=dict(color="rgba(15,23,42,0.18)", width=1.0),
+                        color=df_pareto["_color_hex"].tolist(),
+                        line=dict(color="rgba(15,23,42,0.25)", width=1.2),
                     ),
                     text=[
                         f"{int(r['Bil. Lokaliti'])}/{denom_f} ({float(r['Peratus (%)']):.1f}%)"
                         for _, r in df_pareto.iterrows()
                     ],
                     textposition="outside",
+                    textfont=dict(size=11.5, color="#0f172a"),
                     hovertemplate="<b>%{y}</b>: %{text}<extra></extra>",
                 )
             )
             fig_p.update_xaxes(
-                range=[0, 112],
+                range=[0, 115],
                 title=f"Peratus Lokaliti Terlibat (n = {denom_f})",
                 gridcolor="rgba(203,213,225,0.45)",
             )
-            fig_p.update_yaxes(automargin=True)
+            fig_p.update_yaxes(automargin=True, tickfont=dict(size=11.5, color="#0f172a"))
             fig_p.update_layout(
                 meta={"dsa_pareto_hud_id": pareto_hud_id},
-                height=305,
-                margin=dict(t=8, b=32, l=8, r=46),
-                paper_bgcolor="rgba(255,255,255,0.92)",
-                plot_bgcolor="rgba(255,255,255,0.65)",
+                height=455,
+                bargap=0.26,
+                margin=dict(t=10, b=36, l=8, r=52),
+                paper_bgcolor="rgba(255,255,255,0.95)",
+                plot_bgcolor="rgba(255,255,255,0.7)",
                 hoverlabel=dict(
-                    bgcolor="rgba(15,23,42,0.9)",
-                    bordercolor="rgba(56,189,248,0.5)",
-                    font=dict(size=11, color="#f8fafc"),
+                    bgcolor="rgba(15,23,42,0.92)",
+                    bordercolor="#facc15",
+                    font=dict(size=11.5, color="#f8fafc"),
                 ),
             )
             st.plotly_chart(fig_p, use_container_width=True, key=f"dw_ws4_pareto_chart_{pareto_uid}")
-
-            # Panel Inspektor Sifar-Lindung (mengisi ruang di bawah carta bar supaya graf & jadual tidak sesekali terlindung)
-            st.markdown(
-                f'<div id="{pareto_hud_id}" '
-                'style="background:linear-gradient(135deg,rgba(248,250,252,0.98),rgba(238,242,255,0.94));'
-                'border:1.5px solid rgba(79,70,229,0.32);border-left:5px solid #4f46e5;border-radius:13px;'
-                'padding:10px 13px;min-height:225px;max-height:265px;overflow-y:auto;'
-                'box-shadow:0 6px 18px rgba(15,23,42,0.05);font-size:0.77rem;color:#0f172a;">'
-                "🔍 <b>Panel Inspektor Sifar-Lindung (Graf Bar & Matriks Jadual):</b> "
-                "Gerakkan kursor ke atas mana-mana <b>bar graf</b>, <b>tajuk lajur</b>, atau <b>sel baris jadual</b> di sebelah kanan "
-                "untuk melihat maksud, formula kiraan, rasional pemberat & senarai lokaliti di sini tanpa menutup visual."
-                "</div>",
-                unsafe_allow_html=True,
-            )
 
         with pc2:
             st.markdown(
@@ -1454,7 +1466,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     rel_h=(
                         "Jadual ini menghubungkan kekerapan sejarah setiap punca isu dengan <b>Pemberat Rubrik Kerentanan (0–100m)</b> "
                         "serta <b>Fokus Penyelesaian Taktikal PKD</b>. Sorot mana-mana <b>tajuk lajur (ⓘ)</b> atau <b>sel baris</b> "
-                        "untuk memaparkan formula khusus lajur/baris tersebut pada Panel Inspektor di sebelah kiri tanpa menutup jadual."
+                        "untuk menyalakan bar berkaitan di sebelah kiri dan membaca perincian penuh pada Tetingkap Penjelasan di tengah bawah."
                     ),
                     form_h=(
                         "Skor Kerentanan = Σ(Pemberat_k × Isu_k) [Maks 100m = 54m Kronik + 46m Perimeter]  |  "
@@ -1462,7 +1474,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     ),
                     cur_h=(
                         f"<b>Status Semasa:</b> Purata Skor Kerentanan = <b>{vuln_mean_f:.1f}/100</b> (Median {vuln_med_f:.1f}); "
-                        f"<b>{n_act_f}/{denom_f} lokaliti</b> sedang mempunyai wabak aktif hari ini. Klik mana-mana sel untuk kunci (📌)."
+                        f"<b>{n_act_f}/{denom_f} lokaliti</b> sedang mempunyai wabak aktif hari ini. Klik mana-mana bar/sel untuk kunci (📌)."
                     ),
                 ),
                 unsafe_allow_html=True,
@@ -1470,36 +1482,36 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
 
             th_html = (
                 "<thead><tr>"
-                '<th class="dsa-th-cell" data-col-key="col_kategori" style="width:23%;">Kategori Punca Isu <span style="color:#0284c7;">ⓘ</span></th>'
+                '<th class="dsa-th-cell" data-col-key="col_kategori" style="width:24%;">Kategori Punca Isu <span style="color:#0284c7;">ⓘ</span></th>'
                 '<th class="dsa-th-cell" data-col-key="col_bil" style="width:10%;text-align:right;">Bil. Lokaliti <span style="color:#0284c7;">ⓘ</span></th>'
                 '<th class="dsa-th-cell" data-col-key="col_pct" style="width:11%;text-align:right;">Peratus (%) <span style="color:#0284c7;">ⓘ</span></th>'
                 '<th class="dsa-th-cell" data-col-key="col_pemberat" style="width:11%;text-align:center;">Pemberat <span style="color:#0284c7;">ⓘ</span></th>'
-                '<th class="dsa-th-cell" data-col-key="col_fokus" style="width:45%;">Fokus Penyelesaian Taktikal PKD <span style="color:#0284c7;">ⓘ</span></th>'
+                '<th class="dsa-th-cell" data-col-key="col_fokus" style="width:44%;">Fokus Penyelesaian Taktikal PKD <span style="color:#0284c7;">ⓘ</span></th>'
                 "</tr></thead>"
             )
 
             tbody_rows = []
             for _, r_tb in df_table_ord.iterrows():
                 rc = str(r_tb["_code"])
-                is_c = bool(r_tb["_is_chr"])
-                w_bg = "#eef2ff" if is_c else "#e0f2fe"
-                w_fg = "#3730a3" if is_c else "#075985"
-                w_bd = "#c7d2fe" if is_c else "#bae6fd"
-                dot_c = "#4f46e5" if is_c else "#0284c7"
+                c_hex = str(r_tb["_color_hex"])
+                c_bg = str(r_tb["_color_bg"])
+                c_fg = str(r_tb["_color_fg"])
+                tier_short = "Kronik" if bool(r_tb["_is_chr"]) else "Perimeter"
                 act_sub = (
-                    f'<div style="font-size:0.66rem;color:#b91c1c;font-weight:700;margin-top:2px;">🔴 {int(r_tb["_act_cnt"])} aktif hari ini</div>'
+                    f'<span style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:999px;padding:0 6px;font-size:0.64rem;font-weight:800;margin-left:4px;">🔴 {int(r_tb["_act_cnt"])} aktif</span>'
                     if int(r_tb["_act_cnt"]) > 0
                     else ""
                 )
                 tbody_rows.append(
                     f'<tr class="dsa-tr-row" data-row-key="{rc}">'
-                    f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_kategori" style="font-weight:700;color:#0f172a;">'
-                    f'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:{dot_c};margin-right:5px;vertical-align:middle;"></span>'
-                    f'{_esc_html_single_line(r_tb["Kategori Punca Isu"])}{act_sub}</td>'
+                    f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_kategori" style="font-weight:700;color:#0f172a;border-left:5px solid {c_hex};">'
+                    f'<span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:{c_hex};margin-right:6px;vertical-align:middle;"></span>'
+                    f'{_esc_html_single_line(r_tb["Kategori Punca Isu"])}'
+                    f'<div style="font-size:0.65rem;color:#64748b;font-weight:600;margin-top:2px;">{tier_short}{act_sub}</div></td>'
                     f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_bil" style="text-align:right;font-weight:800;font-family:JetBrains Mono,monospace;">{int(r_tb["Bil. Lokaliti"])}</td>'
-                    f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_pct" style="text-align:right;font-weight:700;font-family:JetBrains Mono,monospace;color:#0369a1;">{float(r_tb["Peratus (%)"]):.1f}</td>'
+                    f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_pct" style="text-align:right;font-weight:800;font-family:JetBrains Mono,monospace;color:{c_fg};">{float(r_tb["Peratus (%)"]):.1f}</td>'
                     f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_pemberat" style="text-align:center;">'
-                    f'<span style="background:{w_bg};color:{w_fg};border:1px solid {w_bd};border-radius:999px;padding:1px 8px;font-size:0.71rem;font-weight:800;font-family:JetBrains Mono,monospace;">{_esc_html_single_line(r_tb["Pemberat"])}</span></td>'
+                    f'<span style="background:{c_bg};color:{c_fg};border:1px solid {c_hex};border-radius:999px;padding:1px 8px;font-size:0.71rem;font-weight:800;font-family:JetBrains Mono,monospace;">{_esc_html_single_line(r_tb["Pemberat"])}</span></td>'
                     f'<td class="dsa-td-cell" data-row-key="{rc}" data-col-key="col_fokus" style="color:#334155;font-size:0.74rem;">{_esc_html_single_line(r_tb["Fokus Penyelesaian Taktikal PKD"])}</td>'
                     "</tr>"
                 )
@@ -1509,6 +1521,17 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                 f"{th_html}<tbody>{''.join(tbody_rows)}</tbody></table></div>"
             )
             st.markdown(table_html, unsafe_allow_html=True)
+
+        # TETINGKAP PENJELASAN BERSEPADU DI TENGAH (MENJELASKAN KEDUA-DUA GRAF BAR & JADUAL MATRIKS TANPA MENUTUP VISUAL)
+        st.markdown(
+            '<div class="dsa-hud-center-outer">'
+            f'<div id="{pareto_hud_id}" class="dsa-hud-center-card">'
+            "🔍 <b>Tetingkap Penjelasan &amp; Formulari Bersepadu (Graf Pareto × Matriks Intervensi):</b> "
+            "Gerakkan kursor ke atas mana-mana <b>bar graf di kiri</b> atau <b>lajur / baris jadual di kanan</b> "
+            "untuk menyalakan lampu sorot kontras tinggi (Spotlight) serta memaparkan formula, rasional pemberat &amp; senarai lokaliti di sini."
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
 
         hud_bundle_json = json.dumps({"rows": row_hud_map, "cols": col_hud_map}, ensure_ascii=False)
         _st_components.html(
@@ -1540,25 +1563,44 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                     return d.innerHTML;
                 }
 
-                function clearTableHighlights(tblEl, plotEl) {
+                function clearVisualSpotlight(tblEl, plotEl) {
                     if (tblEl) {
+                        tblEl.classList.remove('dsa-has-spotlight');
                         tblEl.querySelectorAll('.dsa-row-active, .dsa-col-active, .dsa-cell-focus').forEach(el => {
                             el.classList.remove('dsa-row-active', 'dsa-col-active', 'dsa-cell-focus');
                         });
                     }
                     if (plotEl) {
-                        plotEl.querySelectorAll('.barlayer .point path').forEach(p => {
-                            p.style.stroke = 'rgba(15,23,42,0.18)';
-                            p.style.strokeWidth = '1px';
-                            p.style.filter = 'none';
+                        plotEl.querySelectorAll('.barlayer .trace .points .point').forEach(pt => {
+                            pt.style.opacity = '1';
+                            const p = pt.querySelector('path');
+                            if (p) {
+                                if (p.dataset.origFill) p.style.fill = p.dataset.origFill;
+                                p.style.stroke = 'rgba(15,23,42,0.25)';
+                                p.style.strokeWidth = '1.2px';
+                                p.style.filter = 'none';
+                            }
+                            const t = pt.querySelector('text');
+                            if (t) {
+                                t.style.fontWeight = '600';
+                                t.style.fill = '#0f172a';
+                            }
+                        });
+                        plotEl.querySelectorAll('.yaxislayer-above .ytick text').forEach(yt => {
+                            yt.style.opacity = '1';
+                            yt.style.fontWeight = '500';
+                            yt.style.fill = '#0f172a';
                         });
                     }
                 }
 
-                function highlightVisuals(tblEl, plotEl, rowKey, colKey) {
-                    clearTableHighlights(tblEl, plotEl);
+                function applyVisualSpotlight(tblEl, plotEl, rowKey, colKey, activeSpotlight) {
+                    clearVisualSpotlight(tblEl, plotEl);
+                    if (!activeSpotlight) return;
+
                     if (tblEl) {
                         if (rowKey) {
+                            tblEl.classList.add('dsa-has-spotlight');
                             tblEl.querySelectorAll('tr[data-row-key="' + rowKey + '"]').forEach(tr => tr.classList.add('dsa-row-active'));
                         }
                         if (colKey) {
@@ -1570,77 +1612,121 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                             tblEl.querySelectorAll('td[data-row-key="' + rowKey + '"][data-col-key="' + colKey + '"]').forEach(td => td.classList.add('dsa-cell-focus'));
                         }
                     }
+
                     if (plotEl && rowKey && plotEl.data && plotEl.data[0] && Array.isArray(plotEl.data[0].customdata)) {
                         const cd = plotEl.data[0].customdata;
+                        const yArr = plotEl.data[0].y || [];
                         const bIdx = cd.indexOf(rowKey);
-                        const paths = plotEl.querySelectorAll('.barlayer .point path');
-                        if (bIdx >= 0 && paths[bIdx]) {
-                            paths[bIdx].style.stroke = '#0f172a';
-                            paths[bIdx].style.strokeWidth = '2.4px';
-                            paths[bIdx].style.filter = 'brightness(1.08)';
+                        const pts = plotEl.querySelectorAll('.barlayer .trace .points .point');
+                        if (bIdx >= 0 && pts.length > 0) {
+                            pts.forEach((pt, idx) => {
+                                const p = pt.querySelector('path');
+                                if (p && !p.dataset.origFill) {
+                                    p.dataset.origFill = p.style.fill || '';
+                                }
+                                const t = pt.querySelector('text');
+                                if (idx === bIdx) {
+                                    pt.style.opacity = '1';
+                                    if (p) {
+                                        p.style.fill = '#facc15';
+                                        p.style.stroke = '#0f172a';
+                                        p.style.strokeWidth = '3.6px';
+                                        p.style.filter = 'drop-shadow(0 3px 9px rgba(217,119,6,0.70))';
+                                    }
+                                    if (t) {
+                                        t.style.fontWeight = '800';
+                                        t.style.fill = '#92400e';
+                                    }
+                                } else {
+                                    pt.style.opacity = '0.16';
+                                    if (p) {
+                                        if (p.dataset.origFill) p.style.fill = p.dataset.origFill;
+                                        p.style.filter = 'grayscale(55%)';
+                                    }
+                                }
+                            });
+
+                            const targetYLabel = String(yArr[bIdx] || '').trim();
+                            plotEl.querySelectorAll('.yaxislayer-above .ytick text').forEach(yt => {
+                                if ((yt.textContent || '').trim() === targetYLabel) {
+                                    yt.style.opacity = '1';
+                                    yt.style.fontWeight = '800';
+                                    yt.style.fill = '#b45309';
+                                } else {
+                                    yt.style.opacity = '0.32';
+                                }
+                            });
                         }
                     }
                 }
 
-                function renderInspector(hudEl, tblEl, plotEl, stateObj, isPinned) {
+                function renderInspector(hudEl, tblEl, plotEl, stateObj, isPinned, isHoverActive) {
                     if (!hudEl || !stateObj) return;
                     hudEl._curState = stateObj;
+                    const showSpot = Boolean(isPinned || isHoverActive);
                     const boxLbl = win.__dsaShowBarCursorBox ? '💬 Tag Kursor Bar: Ringkas' : '💬 Tag Kursor Bar: Mati (Sifar-Lindung)';
                     const pinCtrl = isPinned
-                        ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:999px;padding:1px 8px;font-size:0.68rem;font-weight:800;">📌 DIKUNCI</span> <button type="button" class="dsa-hud-btn dsa-unpin-btn">✖ Lepas</button>'
-                        : '<span style="font-size:0.68rem;color:#64748b;">Klik bar/lajur/sel untuk kunci 📌</span>';
+                        ? '<span style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:800;">📌 DIKUNCI</span> <button type="button" class="dsa-hud-btn dsa-unpin-btn">✖ Lepas Kunci</button>'
+                        : (isHoverActive
+                            ? '<span style="background:#fef9c3;color:#854d0e;border:1px solid #fde047;border-radius:999px;padding:2px 10px;font-size:0.72rem;font-weight:800;">✨ SPOTLIGHT AKTIF (Klik untuk kunci 📌)</span>'
+                            : '<span style="font-size:0.73rem;color:#64748b;">Sorot bar/jadual untuk Spotlight • Klik untuk kunci 📌</span>');
 
                     if (stateObj.mode === 'col') {
                         const c = payload.cols[stateObj.colKey];
                         if (!c) return;
-                        highlightVisuals(tblEl, plotEl, null, stateObj.colKey);
-                        hudEl.style.borderLeftColor = isPinned ? '#d97706' : '#0284c7';
+                        applyVisualSpotlight(tblEl, plotEl, null, stateObj.colKey, showSpot);
+                        hudEl.style.borderTopColor = isPinned ? '#d97706' : '#0284c7';
                         hudEl.innerHTML =
-                            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #cbd5e1;">' +
-                                '<span style="font-weight:800;font-size:0.82rem;color:#0369a1;">' + esc(c.title) + '</span>' +
-                                '<div style="display:flex;align-items:center;gap:4px;">' + pinCtrl +
+                            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:8px;border-bottom:1px solid #e2e8f0;">' +
+                                '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                                    '<span style="background:#0284c7;color:#ffffff;font-weight:800;font-size:0.72rem;padding:2px 9px;border-radius:6px;">SKEMA LAJUR JADUAL</span>' +
+                                    '<span style="font-weight:800;font-size:0.95rem;color:#0f172a;">' + esc(c.title) + '</span>' +
+                                '</div>' +
+                                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + pinCtrl +
                                 '<button type="button" class="dsa-hud-btn dsa-toggle-cursor">' + boxLbl + '</button></div>' +
                             '</div>' +
-                            '<div style="margin-bottom:5px;"><b>🎯 Apa Yang Diwakili:</b> ' + esc(c.signifies) + '</div>' +
-                            '<div style="background:#0f172a;color:#fde68a;font-family:JetBrains Mono,monospace;font-size:0.72rem;padding:6px 9px;border-radius:7px;margin-bottom:5px;">' +
-                                '<b>Formula / Formulari:</b> ' + esc(c.formula) +
-                            '</div>' +
-                            '<div style="margin-bottom:5px;"><b>💡 Signifikan Analitikal & Operasi:</b> ' + esc(c.significance) + '</div>' +
-                            '<div style="background:rgba(2,132,199,0.1);border-left:3px solid #0284c7;padding:4px 8px;border-radius:5px;font-weight:600;color:#0f172a;">📊 ' + esc(c.stats) + '</div>';
+                            '<div class="dsa-hud-grid-2col">' +
+                                '<div class="dsa-hud-subbox">' +
+                                    '<div style="margin-bottom:7px;"><b>🎯 Apa Yang Diwakili Oleh Lajur Ini:</b><br>' + esc(c.signifies) + '</div>' +
+                                    '<div style="background:#0f172a;color:#fde68a;font-family:JetBrains Mono,monospace;font-size:0.77rem;padding:8px 11px;border-radius:8px;">' +
+                                        '<b>Formula &amp; Formulari:</b><br>' + esc(c.formula) +
+                                    '</div>' +
+                                '</div>' +
+                                '<div class="dsa-hud-subbox">' +
+                                    '<div style="margin-bottom:7px;"><b>💡 Signifikan Analitikal &amp; Keputusan Operasi:</b><br>' + esc(c.significance) + '</div>' +
+                                    '<div style="background:rgba(2,132,199,0.10);border-left:4px solid #0284c7;padding:6px 10px;border-radius:6px;font-weight:700;color:#0f172a;">📊 ' + esc(c.stats) + '</div>' +
+                                '</div>' +
+                            '</div>';
                     } else {
                         const r = payload.rows[stateObj.rowKey] || payload.rows[defaultRow];
                         if (!r) return;
                         const colKey = stateObj.colKey || null;
-                        highlightVisuals(tblEl, plotEl, r.code, colKey);
+                        applyVisualSpotlight(tblEl, plotEl, r.code, colKey, showSpot);
 
-                        const tierBg = r.is_chr ? '#eef2ff' : '#e0f2fe';
-                        const tierFg = r.is_chr ? '#3730a3' : '#075985';
                         const actBadge = r.act_cnt > 0
-                            ? '<span style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:999px;padding:1px 8px;font-size:0.69rem;font-weight:800;">🔴 ' + r.act_cnt + ' Aktif Hari Ini</span>'
-                            : '<span style="background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:999px;padding:1px 8px;font-size:0.69rem;font-weight:700;">🟢 0 Aktif Hari Ini</span>';
+                            ? '<span style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:800;">🔴 ' + r.act_cnt + ' Lokaliti Wabak Aktif Hari Ini</span>'
+                            : '<span style="background:#dcfce7;color:#166534;border:1px solid #86efac;border-radius:999px;padding:2px 10px;font-size:0.73rem;font-weight:700;">🟢 0 Aktif Hari Ini</span>';
 
                         let cellFocusHtml = '';
                         if (colKey === 'col_bil') {
                             cellFocusHtml =
-                                '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;padding:5px 8px;margin-bottom:5px;">' +
+                                '<div style="background:#fef9c3;border:1px solid #facc15;border-radius:8px;padding:7px 10px;margin-top:7px;">' +
                                 '<b>🔢 Fokus Sel [Bil. Lokaliti = ' + r.cnt + ']:</b> Kiraan <code>COUNTIF(' + esc(r.excel_col) + ', "Ya")</code> = <b>' + r.cnt + ' daripada ' + r.denom + ' lokaliti</b> ' +
                                 '(Kedudukan <b>#' + r.rank + '/8</b>; menyumbang <b>' + r.tag_share.toFixed(1) + '%</b> daripada keseluruhan ' + r.tot_tags + ' tag isu).</div>';
                         } else if (colKey === 'col_pct') {
                             cellFocusHtml =
-                                '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;padding:5px 8px;margin-bottom:5px;">' +
+                                '<div style="background:#fef9c3;border:1px solid #facc15;border-radius:8px;padding:7px 10px;margin-top:7px;">' +
                                 '<b>📐 Fokus Sel [Peratus = ' + r.pct.toFixed(1) + '%]:</b> Formula <code>(' + r.cnt + ' ÷ ' + r.denom + ' lokaliti) × 100% = ' + r.pct.toFixed(1) + '%</code>. ' +
                                 'Penyebut ialah lokaliti unik (n=' + r.denom + '); bahagian relatif daripada jumlah tag isu ialah <b>' + r.tag_share.toFixed(1) + '%</b> (' + r.cnt + '/' + r.tot_tags + ').</div>';
                         } else if (colKey === 'col_pemberat') {
                             cellFocusHtml =
-                                '<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:7px;padding:5px 8px;margin-bottom:5px;">' +
+                                '<div style="background:#fef9c3;border:1px solid #facc15;border-radius:8px;padding:7px 10px;margin-top:7px;">' +
                                 '<b>⚖️ Fokus Sel [Formulari Pemberat = ' + r.w_pts + 'm / 100m]:</b> Menyumbang <b>' + r.w_pts + ' mata</b> kepada Skor Kerentanan Sejarah ' +
-                                'dan <b>≈ +' + r.bonus_eq + 'm</b> kepada Pelaras Triaj Wabak Aktif (<code>round(' + r.w_pts + ' × 0.15)</code>, aktif hanya jika kes semasa > 0).<br>' +
-                                '<i>Rasional:</i> ' + esc(r.weight_rationale) + '</div>';
+                                'dan <b>≈ +' + r.bonus_eq + 'm</b> kepada Pelaras Triaj Wabak Aktif (<code>round(' + r.w_pts + ' × 0.15)</code>, aktif hanya jika kes semasa &gt; 0).</div>';
                         } else if (colKey === 'col_fokus') {
                             cellFocusHtml =
-                                '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:7px;padding:5px 8px;margin-bottom:5px;">' +
-                                '<b>🛠️ Fokus Sel [Penyelesaian Taktikal & Perundangan]:</b> ' + esc(r.legal_tools) +
-                                '<br><i>Nota Semakan:</i> Sahkan dahulu di lapangan sama ada keadaan sejarah ini masih wujud hari ini.</div>';
+                                '<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:7px 10px;margin-top:7px;">' +
+                                '<b>🛠️ Fokus Sel [Instrumen Perundangan &amp; Kawalan]:</b> ' + esc(r.legal_tools) + '</div>';
                         }
 
                         let lokPills = '';
@@ -1650,30 +1736,46 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                                 const cFg = lk.act ? '#991b1b' : '#334155';
                                 const cBd = lk.act ? '#fca5a5' : '#cbd5e1';
                                 const tag = lk.act ? (' 🔴' + lk.cases + ' kes') : '';
-                                return '<span style="display:inline-block;background:' + cBg + ';color:' + cFg + ';border:1px solid ' + cBd + ';border-radius:6px;padding:1px 6px;margin:1px 3px 1px 0;font-size:0.69rem;font-weight:' + (lk.act ? '800' : '600') + ';">' + esc(lk.nm) + tag + '</span>';
+                                return '<span style="display:inline-block;background:' + cBg + ';color:' + cFg + ';border:1px solid ' + cBd + ';border-radius:6px;padding:2px 7px;margin:2px 4px 2px 0;font-size:0.74rem;font-weight:' + (lk.act ? '800' : '600') + ';">' + esc(lk.nm) + tag + '</span>';
                             }).join('');
                         } else {
                             lokPills = '<span style="color:#64748b;">Tiada lokaliti dalam tapisan ini.</span>';
                         }
 
-                        hudEl.style.borderLeftColor = isPinned ? '#d97706' : (r.is_chr ? '#4f46e5' : '#0284c7');
+                        hudEl.style.borderTopColor = showSpot ? '#d97706' : r.color_hex;
                         hudEl.innerHTML =
-                            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:5px;padding-bottom:5px;border-bottom:1px solid #cbd5e1;">' +
-                                '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:5px;">' +
-                                    '<span style="background:#0f172a;color:#ffffff;font-weight:800;font-size:0.71rem;padding:2px 7px;border-radius:6px;">#' + r.rank + '</span>' +
-                                    '<span style="font-weight:800;font-size:0.82rem;color:#0f172a;">' + esc(r.label) + '</span>' +
-                                    '<span style="background:' + tierBg + ';color:' + tierFg + ';font-weight:800;font-size:0.68rem;padding:1px 8px;border-radius:999px;">' + esc(r.tier) + ' • ' + r.w_pts + 'm</span>' +
+                            '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:8px;border-bottom:1px solid #e2e8f0;">' +
+                                '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:7px;">' +
+                                    '<span style="background:' + esc(r.color_hex) + ';color:#ffffff;font-weight:800;font-size:0.75rem;padding:2px 9px;border-radius:6px;">#' + r.rank + ' / 8</span>' +
+                                    '<span style="font-weight:800;font-size:0.96rem;color:#0f172a;">' + esc(r.label) + '</span>' +
+                                    '<span style="background:' + esc(r.color_bg) + ';color:' + esc(r.color_fg) + ';border:1px solid ' + esc(r.color_hex) + ';font-weight:800;font-size:0.72rem;padding:2px 9px;border-radius:999px;">' + esc(r.tier) + ' • Pemberat ' + r.w_pts + 'm</span>' +
                                     actBadge +
                                 '</div>' +
-                                '<div style="display:flex;align-items:center;gap:4px;">' + pinCtrl +
+                                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + pinCtrl +
                                 '<button type="button" class="dsa-hud-btn dsa-toggle-cursor">' + boxLbl + '</button></div>' +
                             '</div>' +
-                            cellFocusHtml +
-                            '<div style="background:#0f172a;color:#fde68a;font-family:JetBrains Mono,monospace;font-size:0.71rem;padding:5px 8px;border-radius:7px;margin-bottom:5px;">' +
-                                'Formula: ' + r.cnt + ' ÷ ' + r.denom + ' lokaliti = <b>' + r.pct.toFixed(1) + '%</b>  |  Bahagian Tag: ' + r.cnt + '/' + r.tot_tags + ' (' + r.tag_share.toFixed(1) + '%)  |  Pemberat: <b>' + r.w_pts + 'm/100m</b> (Pelaras Aktif ≈ +' + r.bonus_eq + 'm)' +
+                            '<div class="dsa-hud-grid-2col">' +
+                                '<div class="dsa-hud-subbox">' +
+                                    '<div style="font-weight:800;font-size:0.8rem;color:#0369a1;margin-bottom:5px;">📐 Formula Kiraan &amp; Rasional Pemberat Rubrik</div>' +
+                                    '<div style="background:#0f172a;color:#fde68a;font-family:JetBrains Mono,monospace;font-size:0.77rem;padding:7px 10px;border-radius:8px;margin-bottom:7px;">' +
+                                        'Prevalens: <b>' + r.cnt + ' ÷ ' + r.denom + ' lokaliti = ' + r.pct.toFixed(1) + '%</b><br>' +
+                                        'Bahagian Tag Isu: ' + r.cnt + ' ÷ ' + r.tot_tags + ' jumlah tag = <b>' + r.tag_share.toFixed(1) + '%</b><br>' +
+                                        'Rubrik Risiko: <b>' + r.w_pts + 'm / 100m</b> (Pelaras Triaj Aktif ≈ <b>+' + r.bonus_eq + 'm</b>)' +
+                                    '</div>' +
+                                    '<div style="font-size:0.81rem;color:#334155;"><b>Rasional Pemberat:</b> ' + esc(r.weight_rationale) + '</div>' +
+                                    cellFocusHtml +
+                                '</div>' +
+                                '<div class="dsa-hud-subbox">' +
+                                    '<div style="font-weight:800;font-size:0.8rem;color:#0369a1;margin-bottom:5px;">🦟 Habitat Mikro, Signifikan Epidemiologi &amp; Tindakan</div>' +
+                                    '<div style="font-size:0.81rem;color:#1e293b;margin-bottom:6px;"><b>Tempat Pembiakan / Situasi:</b> ' + esc(r.micro_habitats) + '</div>' +
+                                    '<div style="font-size:0.81rem;color:#334155;margin-bottom:6px;"><b>Signifikan Wabak:</b> ' + esc(r.epid_significance) + '</div>' +
+                                    '<div style="font-size:0.8rem;color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:7px;padding:5px 9px;"><b>Playbook &amp; Undang-Undang:</b> ' + esc(r.legal_tools) + '</div>' +
+                                '</div>' +
                             '</div>' +
-                            '<div style="margin-bottom:4px;"><b>🦟 Habitat Mikro & Signifikan:</b> ' + esc(r.micro_habitats) + ' — ' + esc(r.epid_significance) + '</div>' +
-                            '<div><b>📍 Lokaliti Terlibat (' + r.cnt + '):</b> ' + lokPills + '</div>';
+                            '<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;">' +
+                                '<b>📍 Senarai Lokaliti Terlibat Dalam Tapisan Ini (' + r.cnt + ' Lokaliti):</b> ' +
+                                '<div style="margin-top:4px;max-height:110px;overflow-y:auto;">' + lokPills + '</div>' +
+                            '</div>';
                     }
 
                     const btnCur = hudEl.querySelector('.dsa-toggle-cursor');
@@ -1685,7 +1787,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                                 if (win.__dsaShowBarCursorBox) plotEl.classList.remove('dw-hide-floating-hover');
                                 else plotEl.classList.add('dw-hide-floating-hover');
                             }
-                            renderInspector(hudEl, tblEl, plotEl, hudEl._curState, hudEl.dataset.pinned === '1');
+                            renderInspector(hudEl, tblEl, plotEl, hudEl._curState, hudEl.dataset.pinned === '1', false);
                         });
                     }
                     const btnUnpin = hudEl.querySelector('.dsa-unpin-btn');
@@ -1693,7 +1795,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                         btnUnpin.addEventListener('click', function(ev) {
                             ev.stopPropagation();
                             hudEl.dataset.pinned = '0';
-                            renderInspector(hudEl, tblEl, plotEl, hudEl._curState, false);
+                            renderInspector(hudEl, tblEl, plotEl, hudEl._curState, false, false);
                         });
                     }
                 }
@@ -1718,17 +1820,22 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                         targetPlot.classList.add('dw-hide-floating-hover');
                     }
 
-                    renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: defaultRow, colKey: null }, false);
+                    // Paparan asal: semua 8 bar kekal dalam 8 warna penuh (tiada pemalapan sehingga disorot/diklik)
+                    renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: defaultRow, colKey: null }, false, false);
 
-                    // 1. Hover & Klik pada Bar Graf Plotly
+                    // 1. Hover, Unhover & Klik pada Bar Graf Plotly
                     targetPlot.on('plotly_hover', function(ev) {
                         if (hudEl.dataset.pinned === '1') return;
                         if (ev && ev.points && ev.points.length > 0) {
                             const rKey = ev.points[0].customdata;
                             if (rKey && payload.rows[rKey]) {
-                                renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rKey, colKey: null }, false);
+                                renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rKey, colKey: null }, false, true);
                             }
                         }
+                    });
+                    targetPlot.on('plotly_unhover', function() {
+                        if (hudEl.dataset.pinned === '1') return;
+                        clearVisualSpotlight(tblEl, targetPlot);
                     });
                     targetPlot.on('plotly_click', function(ev) {
                         if (ev && ev.points && ev.points.length > 0) {
@@ -1737,8 +1844,14 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                             const cur = hudEl._curState || {};
                             const same = (hudEl.dataset.pinned === '1' && cur.mode === 'row' && cur.rowKey === rKey && !cur.colKey);
                             hudEl.dataset.pinned = same ? '0' : '1';
-                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rKey, colKey: null }, !same);
+                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rKey, colKey: null }, !same, !same);
                         }
+                    });
+
+                    // Pulihkan 8 warna asal apabila kursor keluar daripada jadual (jika tidak dikunci)
+                    tblEl.addEventListener('mouseleave', function() {
+                        if (hudEl.dataset.pinned === '1') return;
+                        clearVisualSpotlight(tblEl, targetPlot);
                     });
 
                     // 2. Hover & Klik pada Tajuk Lajur (<th>) dalam Jadual Matriks
@@ -1746,7 +1859,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                         th.addEventListener('mouseenter', function() {
                             if (hudEl.dataset.pinned === '1') return;
                             const ck = this.getAttribute('data-col-key');
-                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'col', colKey: ck }, false);
+                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'col', colKey: ck }, false, true);
                         });
                         th.addEventListener('click', function(ev) {
                             ev.stopPropagation();
@@ -1754,7 +1867,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                             const cur = hudEl._curState || {};
                             const same = (hudEl.dataset.pinned === '1' && cur.mode === 'col' && cur.colKey === ck);
                             hudEl.dataset.pinned = same ? '0' : '1';
-                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'col', colKey: ck }, !same);
+                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'col', colKey: ck }, !same, !same);
                         });
                     });
 
@@ -1764,7 +1877,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                             if (hudEl.dataset.pinned === '1') return;
                             const rk = this.getAttribute('data-row-key');
                             const ck = this.getAttribute('data-col-key');
-                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rk, colKey: ck }, false);
+                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rk, colKey: ck }, false, true);
                         });
                         td.addEventListener('click', function(ev) {
                             ev.stopPropagation();
@@ -1773,7 +1886,7 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
                             const cur = hudEl._curState || {};
                             const same = (hudEl.dataset.pinned === '1' && cur.mode === 'row' && cur.rowKey === rk && cur.colKey === ck);
                             hudEl.dataset.pinned = same ? '0' : '1';
-                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rk, colKey: ck }, !same);
+                            renderInspector(hudEl, tblEl, targetPlot, { mode: 'row', rowKey: rk, colKey: ck }, !same, !same);
                         });
                     });
 
@@ -1793,11 +1906,15 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
             height=0,
         )
 
-        # --- RUMUSAN ANALITIKAL & INTERPRETASI EPIDEMIOLOGI DI BAWAH GRAF DAN JADUAL ---
+        # --- RUMUSAN ANALITIKAL & INTERPRETASI EPIDEMIOLOGI DI BAWAH TETINGKAP PENJELASAN ---
         top1 = df_table_ord.iloc[0]
         top2 = df_table_ord.iloc[1] if len(df_table_ord) > 1 else top1
         top3 = df_table_ord.iloc[2] if len(df_table_ord) > 2 else top2
-        top3_tags_sum = int(top1["Bil. Lokaliti"]) + (int(top2["Bil. Lokaliti"]) if len(df_table_ord) > 1 else 0) + (int(top3["Bil. Lokaliti"]) if len(df_table_ord) > 2 else 0)
+        top3_tags_sum = (
+            int(top1["Bil. Lokaliti"])
+            + (int(top2["Bil. Lokaliti"]) if len(df_table_ord) > 1 else 0)
+            + (int(top3["Bil. Lokaliti"]) if len(df_table_ord) > 2 else 0)
+        )
         top3_share_pct = (top3_tags_sum / max(tot_tags_f, 1)) * 100.0
 
         pct_has_chr = (n_has_chr / denom_f) * 100.0
@@ -1825,15 +1942,14 @@ def pkd_dw_render_slide_archive_view(df: pd.DataFrame, data_ref_date: pd.Timesta
             f"diikuti <b>{_esc_html_single_line(top2['Kategori Punca Isu'])}</b> (<b>{int(top2['Bil. Lokaliti'])}/{denom_f}, {float(top2['Peratus (%)']):.1f}%</b>) "
             f"dan <b>{_esc_html_single_line(top3['Kategori Punca Isu'])}</b> (<b>{int(top3['Bil. Lokaliti'])}/{denom_f}, {float(top3['Peratus (%)']):.1f}%</b>) — "
             f"ketiga-tiga kategori ini sahaja menyumbang <b>{top3_tags_sum}/{tot_tags_f} ({top3_share_pct:.1f}%)</b> daripada keseluruhan beban punca isu.<br>"
-            f"<b>2. Pertindihan Multi-Isu & Gabungan Halangan Kronik × Perimeter:</b> Setiap lokaliti mencatatkan purata <b>{mean_iss_f:.2f} kategori isu serentak</b> "
+            f"<b>2. Pertindihan Multi-Isu &amp; Gabungan Halangan Kronik × Perimeter:</b> Setiap lokaliti mencatatkan purata <b>{mean_iss_f:.2f} kategori isu serentak</b> "
             f"(Median <b>{med_iss_f:.1f}</b>, SD <b>{sd_iss_f:.2f}</b>, Julat <b>{min_iss_f}–{max_iss_f} isu</b>; <b>{n_ge4_iss}/{denom_f} [{pct_ge4:.1f}%]</b> lokaliti menghadapi ≥4 isu serentak). "
             f"Sebanyak <b>{n_has_per}/{denom_f} ({pct_has_per:.1f}%)</b> lokaliti melibatkan punca pembiakan perimeter/domestik manakala <b>{n_has_chr}/{denom_f} ({pct_has_chr:.1f}%)</b> menghadapi kekangan struktur/akses kronik, "
-            f"dengan <b>{n_both_chr_per}/{denom_f} ({pct_both:.1f}%) lokaliti mengalami kedua-duanya serentak</b> — menjelaskan mengapa semburan/S&D waktu siang semata-mata lazimnya perlu digandingkan dengan operasi PTP malam/hujung minggu (Notis Seksyen 5) serta penguatkuasaan struktur JMB/tapak bina (Seksyen 6 & 8 APSPP 1975).<br>"
-            f"<b>3. Profil Skor Kerentanan & Tumpuan Triaj Semasa:</b> Purata Skor Kerentanan Sejarah bagi kumpulan ini ialah <b>{vuln_mean_f:.1f}/100</b> "
+            f"dengan <b>{n_both_chr_per}/{denom_f} ({pct_both:.1f}%) lokaliti mengalami kedua-duanya serentak</b> — menjelaskan mengapa semburan/S&amp;D waktu siang semata-mata lazimnya perlu digandingkan dengan operasi PTP malam/hujung minggu (Notis Seksyen 5) serta penguatkuasaan struktur JMB/tapak bina (Seksyen 6 &amp; 8 APSPP 1975).<br>"
+            f"<b>3. Profil Skor Kerentanan &amp; Tumpuan Triaj Semasa:</b> Purata Skor Kerentanan Sejarah bagi kumpulan ini ialah <b>{vuln_mean_f:.1f}/100</b> "
             f"(Median <b>{vuln_med_f:.1f}</b>, Julat <b>{vuln_min_f}–{vuln_max_f}/100</b>). {act_interp_html}"
         )
 
-        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
         if render_ai_conclusion_box:
             st.markdown(render_ai_conclusion_box(summary_title, summary_body_html), unsafe_allow_html=True)
         else:
